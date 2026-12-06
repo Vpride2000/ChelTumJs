@@ -118,20 +118,30 @@ function updateSummary(data) {
   const riskRatio = document.getElementById('riskRatio');
   const positionCount = document.getElementById('positionCount');
   
-  if (data.balance !== undefined) {
+  // API returns 'equity', not 'balance'
+  if (data.equity !== undefined) {
+    balance.textContent = formatCurrency(data.equity);
+  } else if (data.balance !== undefined) {
     balance.textContent = formatCurrency(data.balance);
   }
   
-  if (data.pnl !== undefined) {
+  if (data.stats && data.stats.pnl !== undefined) {
+    pnl.textContent = formatCurrency(data.stats.pnl);
+    pnl.className = `value ${parseFloat(data.stats.pnl) >= 0 ? 'positive' : 'negative'}`;
+  } else if (data.pnl !== undefined) {
     pnl.textContent = formatCurrency(data.pnl);
     pnl.className = `value ${parseFloat(data.pnl) >= 0 ? 'positive' : 'negative'}`;
   }
   
-  if (data.riskRatio !== undefined) {
+  if (data.marginRatio !== undefined) {
+    riskRatio.textContent = formatPercent(data.marginRatio);
+  } else if (data.riskRatio !== undefined) {
     riskRatio.textContent = formatPercent(data.riskRatio);
   }
   
-  if (data.positions !== undefined) {
+  if (data.positionCount !== undefined) {
+    positionCount.textContent = data.positionCount;
+  } else if (data.positions !== undefined) {
     positionCount.textContent = data.positions.length;
   }
 }
