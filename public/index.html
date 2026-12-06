@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UPSACEL Trading Dashboard</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <h1>📈 UPSACEL Trading Dashboard</h1>
+                <div class="header-info">
+                    <span class="status" id="connectionStatus">●</span>
+                    <span id="statusText">Connecting...</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main content -->
+        <main class="main-content">
+            <!-- Summary Section -->
+            <section class="card summary-card">
+                <h2>Аккаунт</h2>
+                <div class="summary-grid">
+                    <div class="summary-item">
+                        <span class="label">Баланс</span>
+                        <span class="value" id="balance">-</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">Результат PnL</span>
+                        <span class="value" id="pnl">-</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">Коэффициент риска</span>
+                        <span class="value" id="riskRatio">-</span>
+                    </div>
+                    <div class="summary-item">
+                        <span class="label">Открытые позиции</span>
+                        <span class="value" id="positionCount">0</span>
+                    </div>
+                </div>
+                <button class="btn btn-primary" onclick="refreshData()">🔄 Обновить</button>
+            </section>
+
+            <!-- Positions Section -->
+            <section class="card">
+                <div class="section-header">
+                    <h2>Открытые позиции</h2>
+                    <button class="btn btn-danger" onclick="closeAllPositions()">Закрыть все</button>
+                </div>
+                <div id="positionsList" class="positions-list">
+                    <p class="empty-state">Нет открытых позиций</p>
+                </div>
+            </section>
+
+            <!-- Open Position Form -->
+            <section class="card">
+                <h2>Открыть позицию</h2>
+                <form id="openPositionForm" class="form-grid">
+                    <div class="form-group">
+                        <label for="ticker">Тикер:</label>
+                        <input type="text" id="ticker" placeholder="e.g., BTC/USD" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="side">Направление:</label>
+                        <select id="side" required>
+                            <option value="long">Long (Вверх)</option>
+                            <option value="short">Short (Вниз)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="quantity">Количество:</label>
+                        <input type="number" id="quantity" placeholder="0.0" step="0.1" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="leverage">Плечо:</label>
+                        <input type="number" id="leverage" placeholder="1" value="1" step="0.1" min="1">
+                    </div>
+                    <button type="submit" class="btn btn-success">Открыть позицию</button>
+                </form>
+            </section>
+
+            <!-- Orders Section -->
+            <section class="card">
+                <h2>Активные ордеры</h2>
+                <div id="ordersList" class="orders-list">
+                    <p class="empty-state">Нет активных ордеров</p>
+                </div>
+            </section>
+
+            <!-- Create Order Form -->
+            <section class="card">
+                <h2>Создать ордер</h2>
+                <form id="createOrderForm" class="form-grid">
+                    <div class="form-group">
+                        <label for="orderTicker">Тикер:</label>
+                        <input type="text" id="orderTicker" placeholder="e.g., BTC/USD" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="orderType">Тип ордера:</label>
+                        <select id="orderType" required>
+                            <option value="market">Market</option>
+                            <option value="limit">Limit</option>
+                            <option value="stop">Stop</option>
+                            <option value="stop_market">Stop Market</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="orderSide">Направление:</label>
+                        <select id="orderSide" required>
+                            <option value="long">Long</option>
+                            <option value="short">Short</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="orderQuantity">Количество:</label>
+                        <input type="number" id="orderQuantity" placeholder="0.0" step="0.1" required>
+                    </div>
+                    <div class="form-group">
+                        <label for="orderPrice">Цена:</label>
+                        <input type="number" id="orderPrice" placeholder="0.0" step="0.01">
+                    </div>
+                    <button type="submit" class="btn btn-success">Создать ордер</button>
+                </form>
+            </section>
+
+            <!-- Markets Info -->
+            <section class="card">
+                <h2>Информация о рынках</h2>
+                <div id="marketsList" class="markets-list">
+                    <p class="empty-state">Загрузка...</p>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div id="toast" class="toast"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>

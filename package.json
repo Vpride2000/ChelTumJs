@@ -1,11 +1,17 @@
 {
   "name": "cheltumjs",
   "version": "1.0.0",
-  "description": "UPSACEL Trading API SDK for Node.js",
+  "description": "UPSACEL Trading API SDK with Web Dashboard",
   "type": "module",
   "scripts": {
     "start": "node examples/quickstart.js",
+    "server": "node server.js",
+    "dev": "node --watch server.js",
     "test": "node --test",
-    "lint": "node --check-syntax lib/*.js examples/*.js"
+    "lint": "node -c lib/*.js examples/*.js server.js public/app.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "dotenv": "^16.3.1"
   }
 }

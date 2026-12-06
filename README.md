@@ -1,9 +1,10 @@
-# UPSACEL Trading API SDK
+# UPSACEL Trading API SDK + Web Dashboard
 
-Полнофункциональный JavaScript SDK для работы с торговой платформой **UPSACEL** через публичный API.
+Полнофункциональный JavaScript SDK для работы с торговой платформой **UPSACEL** + готовый веб-интерфейс для управления торговлей.
 
 ## Возможности
 
+### SDK
 - 🔑 **Аутентификация по API-ключу** через Bearer-токен
 - 📊 **Управление счётами** — получение баланса, истории эквити и статистики
 - 📍 **Управление позициями** — открытие, закрытие, изменение маржи
@@ -11,6 +12,14 @@
 - 💱 **Информация о рынках** — получение доступных пар, цен и комиссий
 - 🎯 **High-level интерфейс** (TradeManager) для удобного выполнения типовых операций
 - 🔢 **Поддержка Fixed-Point арифметики** (9 decimals) UPSACEL
+
+### Web Dashboard
+- 📊 **Дашборд** с информацией о балансе, PnL и статусе риска
+- 📈 **Управление позициями** — открыть, закрыть, установить stop-loss
+- 📋 **Управление ордерами** — создавать и отменять ордера разных типов
+- 🔄 **Автообновление** данных каждые 30 секунд
+- 📱 **Адаптивный дизайн** для рабочего стола, планшета и мобильного телефона
+- 🎨 **Современный интерфейс** с dark-mode темой
 
 ## Установка
 
@@ -20,33 +29,43 @@ npm install
 
 ## Быстрый старт
 
-### 1. Получить API-ключ
+### Вариант 1: Запуск Web Dashboard
 
-Создайте API-ключ в приложении UPSACEL или через `POST /user/api-keys`.
+```bash
+# 1. Создайте .env файл
+echo "UPSCALE_API_KEY=your_api_key_here" > .env
 
-### 2. Простой пример (Quickstart)
+# 2. Запустите сервер
+npm run server
+
+# 3. Откройте браузер
+# http://localhost:3000
+```
+
+[📖 Полная документация Web Dashboard](./WEB_INTERFACE.md)
+
+### Вариант 2: Использование SDK в коде
 
 ```javascript
-import { UpscaleClient, fromFp9 } from './lib/index.js';
+import { UpscaleClient, TradeManager, fromFp9 } from './lib/index.js';
 
-const client = new UpscaleClient('YOUR_API_KEY');
+const manager = new TradeManager('YOUR_API_KEY');
 
-// Загрузить счёта
-const accounts = await client.getAccountsWithRiskStatus();
-console.log(accounts[0].accountId);
-
-// Загрузить рынки
-const markets = await client.getMarkets(accounts[0].accountId);
-console.log(markets[0].config.ticker);
+// Получить информацию об аккаунте
+const summary = await manager.getAccountSummary();
+console.log(summary.balance);
 
 // Открыть позицию
-const order = await client.createOrder({
-  marketId: markets[0].id,
-  type: 'market',
-  direction: 'long',
-  amount: 100,    // резерв в USD
-  leverage: 10,   // 10x
+const order = await manager.openPosition({
+  ticker: 'BTC/USD',
+  side: 'long',
+  quantity: '0.5',
+  leverage: '2'
 });
+
+// Закрыть позицию
+await manager.closePosition('BTC/USD');
+```
 
 // Закрыть позицию
 await client.createOrder({
