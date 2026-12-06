@@ -3,7 +3,6 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
-import { fromFp9 } from './lib/client.js';
 
 dotenv.config();
 
@@ -83,28 +82,6 @@ app.get('/api/positions/:positionId', checkApiKey, asyncHandler(async (req, res)
 app.get('/api/orders', checkApiKey, asyncHandler(async (req, res) => {
   const orders = await manager.client.getActiveOrders(manager.accountId);
   res.json(orders);
-}));
-
-// Получить информацию по рынкам
-app.get('/api/markets', checkApiKey, asyncHandler(async (req, res) => {
-  const rawMarkets = await manager.client.getMarkets(manager.accountId);
-  
-  // Transform API response to frontend-friendly format
-  const markets = Array.isArray(rawMarkets) ? rawMarkets.map(m => ({
-    id: m.id,
-    ticker: m.config?.ticker || m.config?.name || 'Unknown',
-    name: m.config?.name,
-    baseAsset: m.config?.baseAsset,
-    quoteAsset: m.config?.quoteAsset,
-    description: m.config?.description,
-    lastPrice: m.state?.indexPrice ? fromFp9(m.state.indexPrice) : '0',
-    high: m.state?.maxPrice ? fromFp9(m.state.maxPrice) : '0',
-    low: m.state?.minPrice ? fromFp9(m.state.minPrice) : '0',
-    fundingRate: m.state?.fundingRate,
-    imageLink: m.config?.imageLink
-  })) : [];
-  
-  res.json(markets);
 }));
 
 // Открыть позицию

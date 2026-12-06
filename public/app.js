@@ -97,10 +97,6 @@ async function refreshData() {
     const orders = await api.get('/orders');
     updateOrders(orders);
     
-    // Load markets
-    const markets = await api.get('/markets');
-    updateMarkets(markets);
-    
     showToast('Data refreshed successfully ✓', 'success');
   } catch (error) {
     // Errors are shown in api.request
@@ -234,42 +230,6 @@ function updateOrders(orders) {
           <span class="label">Наполнено</span>
           <span class="value">${order.filledQuantity || '0'}</span>
         </div>
-      </div>
-    </div>
-  `).join('');
-}
-
-// Update markets section
-function updateMarkets(markets) {
-  const list = document.getElementById('marketsList');
-  
-  if (!markets || markets.length === 0) {
-    list.innerHTML = '<p class="empty-state">Нет доступных рынков</p>';
-    return;
-  }
-  
-  // Show only first 10 markets
-  const displayMarkets = Array.isArray(markets) ? markets.slice(0, 10) : [];
-  
-  list.innerHTML = displayMarkets.map(market => `
-    <div class="market-item">
-      <div class="market-info">
-        <div style="display: flex; align-items: center; gap: 10px;">
-          ${market.imageLink ? `<img src="${market.imageLink}" alt="${market.ticker}" style="width: 24px; height: 24px;">` : ''}
-          <div>
-            <div class="market-name">${market.ticker || market.name || 'Unknown'}</div>
-            ${market.description ? `<div style="font-size: 12px; color: #888;">${market.description}</div>` : ''}
-          </div>
-        </div>
-      </div>
-      <div class="market-stats">
-        <div>
-          <span style="font-weight: bold;">${formatCurrency(market.lastPrice)}</span>
-          <span style="color: #888; margin-left: 10px; font-size: 12px;">Last Price</span>
-        </div>
-        ${market.fundingRate ? `<div style="margin-top: 5px; font-size: 12px;">
-          Funding: <span style="color: ${parseFloat(market.fundingRate) >= 0 ? '#4caf50' : '#f44336'}">${(parseFloat(market.fundingRate) / 1e6).toFixed(4)}%</span>
-        </div>` : ''}
       </div>
     </div>
   `).join('');
