@@ -10,7 +10,7 @@
     "server": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "lint": "node -c lib/*.js examples/*.js server.js public/app.js",
+    "lint": "node --check lib/client.js && node --check lib/index.js && node --check lib/trade-manager.js && node --check examples/dashboard-setup.js && node --check examples/quickstart.js && node --check examples/trade-manager-example.js && node --check server.js && node --check public/app.js",
     "check": "node scripts/check-config.js",
     "diagnose": "node scripts/diagnostics.js"
   },
