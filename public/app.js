@@ -254,12 +254,22 @@ function updateMarkets(markets) {
   list.innerHTML = displayMarkets.map(market => `
     <div class="market-item">
       <div class="market-info">
-        <div class="market-name">${market.ticker || market.name || 'Unknown'}</div>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          ${market.imageLink ? `<img src="${market.imageLink}" alt="${market.ticker}" style="width: 24px; height: 24px;">` : ''}
+          <div>
+            <div class="market-name">${market.ticker || market.name || 'Unknown'}</div>
+            ${market.description ? `<div style="font-size: 12px; color: #888;">${market.description}</div>` : ''}
+          </div>
+        </div>
       </div>
       <div class="market-stats">
-        <span>Цена: ${formatCurrency(market.lastPrice)}</span>
-        <span>High: ${formatCurrency(market.high)}</span>
-        <span>Low: ${formatCurrency(market.low)}</span>
+        <div>
+          <span style="font-weight: bold;">${formatCurrency(market.lastPrice)}</span>
+          <span style="color: #888; margin-left: 10px; font-size: 12px;">Last Price</span>
+        </div>
+        ${market.fundingRate ? `<div style="margin-top: 5px; font-size: 12px;">
+          Funding: <span style="color: ${parseFloat(market.fundingRate) >= 0 ? '#4caf50' : '#f44336'}">${(parseFloat(market.fundingRate) / 1e6).toFixed(4)}%</span>
+        </div>` : ''}
       </div>
     </div>
   `).join('');
