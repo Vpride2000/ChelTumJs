@@ -1,0 +1,10 @@
+{
+  "name": "cheltumjs",
+  "version": "1.0.0",
+  "description": "A starter JavaScript project for Node.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  }
+}
