@@ -13,6 +13,7 @@ import dotenv from 'dotenv';
 import { execSync } from 'child_process';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const projectRoot = path.resolve(__dirname, '..');
 const rl = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -27,8 +28,8 @@ async function main() {
   console.log('║   UPSACEL Trading Dashboard - Setup Wizard             ║');
   console.log('╚════════════════════════════════════════════════════════╝\n');
 
-  const envPath = path.join(__dirname, '.env');
-  const examplePath = path.join(__dirname, '.env.example');
+  const envPath = path.join(projectRoot, '.env');
+  const examplePath = path.join(projectRoot, '.env.example');
 
   // Step 1: Check .env file
   console.log('📋 Step 1: Configuration File\n');
@@ -79,14 +80,14 @@ async function main() {
   // Step 3: Check dependencies
   console.log('📦 Step 3: Dependencies\n');
   
-  const packagePath = path.join(__dirname, 'package.json');
+  const packagePath = path.join(projectRoot, 'package.json');
   const pkg = JSON.parse(fs.readFileSync(packagePath, 'utf8'));
   
   try {
-    const nodeModulesPath = path.join(__dirname, 'node_modules');
+    const nodeModulesPath = path.join(projectRoot, 'node_modules');
     if (!fs.existsSync(nodeModulesPath)) {
       console.log('Installing dependencies...\n');
-      execSync('npm install', { cwd: __dirname, stdio: 'inherit' });
+      execSync('npm install', { cwd: projectRoot, stdio: 'inherit' });
       console.log('\n✓ Dependencies installed\n');
     } else {
       console.log('✓ Dependencies already installed\n');
@@ -115,7 +116,7 @@ async function main() {
       rl.close();
       
       try {
-        execSync('npm run server', { cwd: __dirname, stdio: 'inherit' });
+        execSync('npm run server', { cwd: projectRoot, stdio: 'inherit' });
       } catch (error) {
         console.error('Server error:', error.message);
       }
