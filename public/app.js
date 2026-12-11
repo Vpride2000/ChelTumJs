@@ -1,6 +1,20 @@
+let readCooldownUntil = 0;
+let refreshInProgress = false;
+let workEnabled = false;
+let workGeneration = 0;
+let signalItems = [];
+const signalCalculations = new Map();
+
 // API utility
 const api = {
   async request(method, endpoint, body = null) {
+    const localSignalRequest = endpoint === '/signals' ||
+      /^\/signals\/[0-9a-f]{24}\/reject$/.test(endpoint);
+    if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localSignalRequest) {
+      const error = new Error('Работа остановлена. Включите «Начать работу».');
+      showToast(error.message, 'error');
+      throw error;
+    }
     const options = {
       method,
       headers: { 'Content-Type': 'application/json' }
@@ -15,6 +29,14 @@ const api = {
       const data = await response.json();
       
       if (!response.ok) {
+        if (method === 'GET' && response.status === 429) {
+          const retryAfter = response.headers?.get('Retry-After');
+          const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : NaN;
+          const retryDate = retryAfter && Number.isNaN(seconds) ? Date.parse(retryAfter) : NaN;
+          const delay = Number.isFinite(seconds) ? seconds * 1000
+            : Number.isFinite(retryDate) ? retryDate - Date.now() : 60000;
+          readCooldownUntil = Math.max(readCooldownUntil, Date.now() + Math.max(1000, delay));
+        }
         throw new Error(data.message || `HTTP ${response.status}`);
       }
       
@@ -61,6 +83,36 @@ function formatCurrency(value, decimals = 2) {
   }).format(num);
 }
 
+const FP9_SCALE = 1000000000n;
+const TRADE_TICKER = 'BTC/USD';
+
+function parseFp9(value) {
+  return typeof value === 'string' && /^-?\d+$/.test(value) ? BigInt(value) : null;
+}
+
+function fp9Decimal(value) {
+  if (value === null) return null;
+  const negative = value < 0n;
+  const digits = (negative ? -value : value).toString().padStart(10, '0');
+  const fraction = digits.slice(-9).replace(/0+$/, '');
+  return `${negative ? '-' : ''}${digits.slice(0, -9)}${fraction ? `.${fraction}` : ''}`;
+}
+
+function formatQuotedFp9(value, quoteAsset, maxDecimals = 9) {
+  if (value === null) return '-';
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: maxDecimals
+  }).format(Number(fp9Decimal(value)));
+  return quoteAsset ? `${formatted} ${escapeHtml(quoteAsset)}` : formatted;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 // Format percentage
 function formatPercent(value, decimals = 2) {
   if (!value && value !== 0) return '-';
@@ -68,40 +120,178 @@ function formatPercent(value, decimals = 2) {
   return `${(num * 100).toFixed(decimals)}%`;
 }
 
-// Update connection status
-async function updateConnectionStatus() {
+function renderSignals() {
+  const list = document.getElementById('signalsList');
+  if (!list) return;
+  if (!signalItems.length) {
+    list.innerHTML = '<p class="empty-state">Заявок пока нет</p>';
+    return;
+  }
+  const labels = { pending: 'Ожидает одобрения', approved: 'Одобрена без ордера', rejected: 'Отклонена', expired: 'Срок истёк' };
+  list.innerHTML = signalItems.map(item => {
+    const validId = typeof item.id === 'string' && /^[0-9a-f]{24}$/.test(item.id);
+    const calculation = item.status === 'approved' ? item : signalCalculations.get(item.id);
+    const amount = value => fp9Decimal(parseFp9(value)) ?? '—';
+    return `<article class="signal-request">
+      <h3>${escapeHtml(item.direction)} BTC/USD</h3>
+      <p>Статус: ${escapeHtml(labels[item.status] || item.status)}</p>
+      <p>Источник: ${escapeHtml(item.symbol)}, таймфрейм: ${escapeHtml(item.timeframe)}</p>
+      <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
+      срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
+      <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
+      <p>Плечо: 5×; маржа: 1% баланса. Рыночная цена BTC/USD может отличаться от ТВХ BTCUSDT.</p>
+      <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
+      баланс: ${amount(calculation?.balance)}; маржа: ${amount(calculation?.margin)};
+      номинал (оценка): ${amount(calculation?.notional)}</p>
+      ${calculation?.marketPrice ? `<p>Индексная цена BTC/USD на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
+      <p>Номинал указан приблизительно, без комиссий и проскальзывания. SL не гарантирует ограничение убытка.</p>
+      ${item.status === 'pending' && validId ? `
+        <button class="btn btn-primary" type="button" onclick="calculateSignal('${item.id}')" ${workEnabled ? '' : 'disabled'}>Рассчитать</button>
+        <button class="btn btn-success" type="button" onclick="approveSignal('${item.id}')" ${workEnabled && calculation ? '' : 'disabled'}>Одобрить без ордера</button>
+        <button class="btn btn-danger" type="button" onclick="rejectSignal('${item.id}')">Отклонить</button>
+      ` : ''}
+    </article>`;
+  }).join('');
+}
+
+async function loadSignals() {
+  if (!document.getElementById('signalsList')) return;
   try {
-    await api.get('/account-summary');
-    document.getElementById('connectionStatus').classList.remove('error');
-    document.getElementById('statusText').textContent = 'Connected ✓';
+    signalItems = await api.get('/signals');
+    renderSignals();
   } catch (error) {
-    document.getElementById('connectionStatus').classList.add('error');
-    document.getElementById('statusText').textContent = 'Connection Error ✗';
+    document.getElementById('signalsList').textContent = `Не удалось загрузить заявки: ${error.message}`;
+  }
+}
+
+async function calculateSignal(id) {
+  try {
+    const calculation = await api.get(`/signals/${id}/calculation`);
+    signalCalculations.set(id, calculation);
+    renderSignals();
+  } catch (error) {
+    signalCalculations.delete(id);
+    renderSignals();
+  }
+}
+
+async function approveSignal(id) {
+  const calculation = signalCalculations.get(id);
+  if (!calculation || !confirm('Одобрить заявку без отправки ордера?')) return;
+  try {
+    await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, balance: calculation.balance });
+    signalCalculations.delete(id);
+    await loadSignals();
+    showToast('Заявка одобрена. Ордер не создан.');
+  } catch (error) {
+    signalCalculations.delete(id);
+    renderSignals();
+  }
+}
+
+async function rejectSignal(id) {
+  if (!confirm('Отклонить заявку?')) return;
+  try {
+    await api.post(`/signals/${id}/reject`);
+    signalCalculations.delete(id);
+    await loadSignals();
+    showToast('Заявка отклонена.');
+  } catch (error) {
+    // Error shown in api.request.
   }
 }
 
 // Refresh all data
-async function refreshData() {
+async function refreshData({ automatic = false } = {}) {
+  if (!workEnabled) {
+    if (!automatic) showToast('Работа остановлена. Включите «Начать работу».', 'error');
+    return;
+  }
+  if (refreshInProgress) return;
+  if (Date.now() < readCooldownUntil) {
+    if (!automatic) {
+      const seconds = Math.ceil((readCooldownUntil - Date.now()) / 1000);
+      showToast(`Лимит API исчерпан. Повторите через ${seconds} сек.`, 'error');
+    }
+    return;
+  }
+  refreshInProgress = true;
+  const generation = workGeneration;
   try {
     document.querySelector('[onclick="refreshData()"]').disabled = true;
     
     // Load account summary
     const summary = await api.get('/account-summary');
+    if (generation !== workGeneration) return;
     updateSummary(summary);
     
     // Load positions
     const positions = await api.get('/positions');
+    if (generation !== workGeneration) return;
     updatePositions(positions);
     
     // Load orders
     const orders = await api.get('/orders');
+    if (generation !== workGeneration) return;
     updateOrders(orders);
+
+    if (positions.length || orders.length) {
+      const markets = await api.get('/markets');
+      if (generation !== workGeneration) return;
+      updatePositions(positions, markets);
+      updateOrders(orders, markets);
+    }
+
+    document.getElementById('connectionStatus').classList.remove('error');
+    document.getElementById('statusText').textContent = 'Connected ✓';
     
     showToast('Data refreshed successfully ✓', 'success');
   } catch (error) {
-    // Errors are shown in api.request
+    if (generation === workGeneration) {
+      document.getElementById('connectionStatus').classList.add('error');
+      document.getElementById('statusText').textContent = workEnabled ? 'Connection Error ✗' : 'Остановлено';
+    }
   } finally {
     document.querySelector('[onclick="refreshData()"]').disabled = false;
+    refreshInProgress = false;
+  }
+}
+
+async function setWorkEnabled(checkbox) {
+  const controls = document.getElementById('workControls');
+  const generation = ++workGeneration;
+  checkbox.disabled = true;
+  if (checkbox.checked) {
+    document.getElementById('statusText').textContent = 'Подключение...';
+    try {
+      await api.post('/work/start');
+      workEnabled = true;
+      controls.disabled = false;
+      renderSignals();
+      checkbox.disabled = false;
+      await refreshData({ automatic: true });
+    } catch (error) {
+      checkbox.checked = false;
+      controls.disabled = true;
+      document.getElementById('connectionStatus').classList.add('error');
+      document.getElementById('statusText').textContent = 'Остановлено';
+    } finally {
+      if (generation === workGeneration) checkbox.disabled = false;
+    }
+  } else {
+    workEnabled = false;
+    signalCalculations.clear();
+    renderSignals();
+    controls.disabled = true;
+    document.getElementById('connectionStatus').classList.add('error');
+    document.getElementById('statusText').textContent = 'Остановлено';
+    try {
+      await api.post('/work/stop');
+    } catch (error) {
+      document.getElementById('statusText').textContent = 'Не удалось остановить сервер';
+    } finally {
+      checkbox.disabled = false;
+    }
   }
 }
 
@@ -143,7 +333,7 @@ function updateSummary(data) {
 }
 
 // Update positions section
-function updatePositions(positions) {
+function updatePositions(positions, markets = []) {
   const list = document.getElementById('positionsList');
   
   if (!positions || positions.length === 0) {
@@ -151,50 +341,71 @@ function updatePositions(positions) {
     return;
   }
   
-  list.innerHTML = positions.map(pos => `
-    <div class="position-item ${pos.side || 'long'}">
+  list.innerHTML = positions.map(pos => {
+    const positionId = typeof pos.idx === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pos.idx)
+      ? pos.idx : null;
+    const market = markets.find(item => item.id === pos.market);
+    const ticker = market?.config?.ticker || pos.ticker || pos.market || '-';
+    const direction = pos.direction === 'long' || pos.direction === 'short' ? pos.direction : '';
+    const size = parseFp9(pos.size);
+    const notional = parseFp9(pos.notional);
+    const margin = parseFp9(pos.margin);
+    const price = parseFp9(market?.state?.indexPrice);
+    const entryPrice = size > 0n && notional !== null && notional >= 0n
+      ? notional * FP9_SCALE / size : null;
+    const currentPrice = price !== null && price > 0n ? price : null;
+    const pnl = size > 0n && notional !== null && currentPrice !== null && direction
+      ? (size * currentPrice / FP9_SCALE - notional) * (direction === 'long' ? 1n : -1n)
+      : null;
+    const roi = pnl !== null && margin > 0n ? pnl * FP9_SCALE / margin : null;
+    return `
+    <div class="position-item ${direction}">
       <div class="position-info">
         <div class="position-header">
-          <span class="position-ticker">${pos.ticker}</span>
-          <span class="position-side ${pos.side || 'long'}">${(pos.side || 'long').toUpperCase()}</span>
+          <span class="position-ticker">${escapeHtml(ticker)}</span>
+          <span class="position-side ${direction}">${direction ? direction.toUpperCase() : '-'}</span>
         </div>
         <div class="position-details">
           <div class="position-detail">
             <span class="label">Количество</span>
-            <span class="value">${pos.quantity || '-'}</span>
+            <span class="value">${fp9Decimal(size) ?? '-'}</span>
           </div>
           <div class="position-detail">
             <span class="label">Цена входа</span>
-            <span class="value">${formatCurrency(pos.entryPrice)}</span>
+            <span class="value">${formatQuotedFp9(entryPrice, market?.config?.quoteAsset)}</span>
           </div>
           <div class="position-detail">
-            <span class="label">Текущая цена</span>
-            <span class="value">${formatCurrency(pos.currentPrice)}</span>
+            <span class="label">Индексная цена</span>
+            <span class="value">${formatQuotedFp9(currentPrice, market?.config?.quoteAsset)}</span>
           </div>
           <div class="position-detail">
-            <span class="label">PnL</span>
-            <span class="value ${parseFloat(pos.pnl) >= 0 ? 'positive' : 'negative'}">${formatCurrency(pos.pnl)}</span>
+            <span class="label" title="Оценка по индексной цене без комиссий и funding">PnL (оценка)</span>
+            <span class="value ${pnl === null ? '' : pnl >= 0n ? 'positive' : 'negative'}">${formatQuotedFp9(pnl, market?.config?.quoteAsset, 2)}</span>
           </div>
           <div class="position-detail">
-            <span class="label">ROI</span>
-            <span class="value ${parseFloat(pos.roi) >= 0 ? 'positive' : 'negative'}">${formatPercent(pos.roi)}</span>
+            <span class="label" title="Оценка PnL относительно текущей маржи">ROI (оценка)</span>
+            <span class="value ${roi === null ? '' : roi >= 0n ? 'positive' : 'negative'}">${formatPercent(fp9Decimal(roi))}</span>
           </div>
           <div class="position-detail">
             <span class="label">Плечо</span>
-            <span class="value">${pos.leverage || '1'}x</span>
+            <span class="value">${pos.leverage == null ? '-' : `${fp9Decimal(parseFp9(pos.leverage)) ?? '-'}x`}</span>
           </div>
         </div>
       </div>
       <div class="position-actions">
-        <button class="btn btn-warning" onclick="placeStopLoss('${pos.ticker}')">🛑 Stop Loss</button>
-        <button class="btn btn-danger" onclick="closePosition('${pos.ticker}')">✕ Закрыть</button>
+        <button class="btn btn-warning" onclick="placeStopLoss('${pos.ticker || ''}')">🛑 Stop Loss</button>
+        ${positionId
+          ? `<button class="btn btn-danger" onclick="closePosition('${positionId}')">✕ Закрыть</button>`
+          : '<button class="btn btn-danger" disabled title="Не указан корректный ID позиции">✕ Закрыть</button>'}
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // Update orders section
-function updateOrders(orders) {
+function updateOrders(orders, markets = []) {
   const list = document.getElementById('ordersList');
   
   if (!orders || orders.length === 0) {
@@ -202,13 +413,21 @@ function updateOrders(orders) {
     return;
   }
   
-  list.innerHTML = orders.map(order => `
+  list.innerHTML = orders.map(order => {
+    const market = markets.find(item => item.id === order.market);
+    const ticker = market?.config?.ticker || order.market || '-';
+    const closingOrder = ['stop', 'take', 'trailing_stop'].includes(order.type);
+    const baseAmount = closingOrder || order.sizeMode === 'base';
+    const amount = parseFp9(!closingOrder && order.sizeMode === 'base' ? order.baseSize : order.amount);
+    const triggerPrice = parseFp9(order.triggerPrice);
+    const limitPrice = parseFp9(order.limitPrice);
+    return `
     <div class="order-item">
       <div class="order-header">
         <div>
-          <strong>${order.ticker}</strong>
+          <strong>${escapeHtml(ticker)}</strong>
           <span style="margin-left: 10px; font-size: 12px; color: var(--text-secondary);">
-            ${order.orderType || 'unknown'} - ${order.side || 'unknown'}
+            ${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}
           </span>
         </div>
         <button class="btn btn-danger" onclick="cancelOrder('${order.id}')">✕ Cancel</button>
@@ -216,35 +435,35 @@ function updateOrders(orders) {
       <div class="order-details">
         <div class="position-detail">
           <span class="label">Статус</span>
-          <span class="value">${order.status || 'pending'}</span>
+          <span class="value">${escapeHtml(order.status || '-')}</span>
         </div>
         <div class="position-detail">
-          <span class="label">Количество</span>
-          <span class="value">${order.quantity || '-'}</span>
+          <span class="label">${baseAmount ? 'Количество (базовый актив)' : 'Резерв (валюта котировки)'}</span>
+          <span class="value">${fp9Decimal(amount) ?? '-'}</span>
         </div>
         <div class="position-detail">
-          <span class="label">Цена</span>
-          <span class="value">${formatCurrency(order.price)}</span>
+          <span class="label">Цена срабатывания</span>
+          <span class="value">${formatQuotedFp9(triggerPrice > 0n ? triggerPrice : null, market?.config?.quoteAsset)}</span>
         </div>
         <div class="position-detail">
-          <span class="label">Наполнено</span>
-          <span class="value">${order.filledQuantity || '0'}</span>
+          <span class="label">Лимитная цена</span>
+          <span class="value">${formatQuotedFp9(limitPrice > 0n ? limitPrice : null, market?.config?.quoteAsset)}</span>
         </div>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // Open position
 async function openPosition(e) {
   e?.preventDefault?.();
   
-  const ticker = document.getElementById('ticker').value;
   const side = document.getElementById('side').value;
   const quantity = document.getElementById('quantity').value;
   const leverage = document.getElementById('leverage').value;
   
-  if (!ticker || !side || !quantity) {
+  if (!side || !quantity) {
     showToast('Все поля обязательны', 'error');
     return;
   }
@@ -254,13 +473,13 @@ async function openPosition(e) {
     if (btn) btn.disabled = true;
     
     const result = await api.post('/api/positions/open', {
-      ticker,
+      ticker: TRADE_TICKER,
       side,
       quantity: parseFloat(quantity),
       leverage: parseFloat(leverage)
     });
     
-    showToast(`Позиция открыта для ${ticker}`, 'success');
+    showToast(`Позиция открыта для ${TRADE_TICKER}`, 'success');
     document.getElementById('openPositionForm').reset();
     
     // Refresh data
@@ -275,12 +494,12 @@ async function openPosition(e) {
 }
 
 // Close position
-async function closePosition(ticker) {
-  if (!confirm(`Закрыть позицию ${ticker}?`)) return;
+async function closePosition(positionId) {
+  if (!confirm(`Закрыть позицию ${positionId}?`)) return;
   
   try {
-    await api.post(`/positions/close/${ticker}`);
-    showToast(`Позиция ${ticker} закрыта`, 'success');
+    await api.post(`/positions/close/${encodeURIComponent(positionId)}`);
+    showToast('Запрос на закрытие позиции отправлен', 'success');
     refreshData();
   } catch (error) {
     // Error shown in api.request
@@ -334,13 +553,12 @@ async function cancelOrder(orderId) {
 async function createOrder(e) {
   e?.preventDefault?.();
   
-  const ticker = document.getElementById('orderTicker').value;
   const orderType = document.getElementById('orderType').value;
   const side = document.getElementById('orderSide').value;
   const quantity = document.getElementById('orderQuantity').value;
   const price = document.getElementById('orderPrice').value;
   
-  if (!ticker || !orderType || !side || !quantity) {
+  if (!orderType || !side || !quantity) {
     showToast('Все поля обязательны', 'error');
     return;
   }
@@ -350,7 +568,7 @@ async function createOrder(e) {
     if (btn) btn.disabled = true;
     
     const payload = {
-      ticker,
+      ticker: TRADE_TICKER,
       orderType,
       side,
       quantity: parseFloat(quantity),
@@ -362,7 +580,7 @@ async function createOrder(e) {
     }
     
     await api.post('/api/orders', payload);
-    showToast(`Ордер создан для ${ticker}`, 'success');
+    showToast(`Ордер создан для ${TRADE_TICKER}`, 'success');
     document.getElementById('createOrderForm').reset();
     
     // Refresh data
@@ -381,18 +599,14 @@ document.addEventListener('DOMContentLoaded', () => {
   // Form submissions
   document.getElementById('openPositionForm')?.addEventListener('submit', openPosition);
   document.getElementById('createOrderForm')?.addEventListener('submit', createOrder);
-  
-  // Initial load
-  updateConnectionStatus();
-  refreshData();
-  
-  // Auto-refresh every 30 seconds
-  setInterval(() => {
-    updateConnectionStatus();
-  }, 5000);
+  const checkbox = document.getElementById('workEnabled');
+  checkbox.checked = false;
+  checkbox.addEventListener('change', () => setWorkEnabled(checkbox));
+  loadSignals();
   
   // Auto-refresh positions every 30 seconds
   setInterval(() => {
-    refreshData();
+    refreshData({ automatic: true });
+    loadSignals();
   }, 30000);
 });

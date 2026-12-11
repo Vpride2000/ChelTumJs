@@ -91,6 +91,22 @@ body {
     gap: 20px;
 }
 
+.work-controls {
+    display: grid;
+    gap: 20px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.signal-request {
+    border-top: 1px solid var(--border-color);
+    margin-top: 16px;
+    padding-top: 16px;
+    line-height: 1.6;
+}
+
 /* Cards */
 .card {
     background: rgba(26, 26, 46, 0.8);

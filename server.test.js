@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openSignalStore } from './lib/signal-store.js';
+
+test('dashboard contacts UPSACEL only after start and stops in-flight work', async (t) => {
+  const moduleUrl = new URL('./server.js', import.meta.url).href;
+  const directory = mkdtempSync(join(tmpdir(), 'cheltum-signals-test-'));
+  const dbPath = join(directory, 'signals.sqlite');
+  const store = openSignalStore(dbPath);
+  const timestamp = Date.now();
+  const { id } = store.create(123, {
+    direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp, entry: '100', stop: '90',
+  }, timestamp);
+  store.telegramDecision(id, 123, 'confirm', timestamp);
+  store.close();
+  const childCode = `
+    let delayInitialization = false;
+    let balance = '10000000000000';
+    let multipleAccounts = false;
+    let finishInitialization;
+    process.on('message', message => {
+      if (message === 'delay-init') {
+        delayInitialization = true;
+        process.send({ delayed: true });
+      } else if (message === 'finish-init') {
+        delayInitialization = false;
+        finishInitialization();
+      } else if (message === 'change-balance') {
+        balance = '20000000000000';
+        process.send({ changed: true });
+      } else if (message === 'multiple-accounts') {
+        multipleAccounts = true;
+        process.send({ multiple: true });
+      } else if (message === 'single-account') {
+        multipleAccounts = false;
+        process.send({ single: true });
+      }
+    });
+    globalThis.fetch = async (url, options) => {
+      const path = new URL(url).pathname;
+      process.send({ path });
+      if (path === '/accounts/with-risk-status') {
+        if (delayInitialization) await new Promise(resolve => { finishInitialization = resolve; });
+        const accounts = [{ accountId: '00000000-0000-4000-8000-000000000001', status: 'active', apiTrading: true }];
+        if (multipleAccounts) accounts.push({ accountId: '00000000-0000-4000-8000-000000000003', status: 'active', apiTrading: true });
+        return new Response(JSON.stringify(accounts), {
+          headers: { 'content-type': 'application/json' }
+        });
+      }
+      if (path.endsWith('/risk-status')) {
+        return new Response(JSON.stringify({ currentBalance: balance }), { headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/v2/markets') {
+        return new Response(JSON.stringify([{ config: { ticker: 'BTC/USD' }, state: { indexPrice: '100000000000000' } }]), { headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/positions/00000000-0000-4000-8000-000000000002') {
+        return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
+      }
+      return new Response('[]', { headers: { 'content-type': 'application/json' } });
+    };
+    const { server } = await import(${JSON.stringify(moduleUrl)});
+    if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
+    process.send({ port: server.address().port });
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', childCode], {
+    env: { ...process.env, UPSCALE_API_KEY: 'test-key', PORT: '0', SIGNAL_DB_PATH: dbPath },
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      child.kill();
+      await new Promise(resolve => child.once('exit', resolve));
+    }
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const messages = [];
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  child.on('message', message => messages.push(message));
+  async function waitForMessage(predicate) {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const message = messages.find(predicate);
+      if (message) return message;
+      if (child.exitCode !== null) throw new Error(`Test server exited: ${stderr}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    throw new Error(`Timed out waiting for test server: ${stderr}`);
+  }
+
+  const { port } = await waitForMessage(message => message.port);
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
+  assert.equal((await fetch(`${base}/api/positions`)).status, 503);
+  assert.equal(messages.filter(message => message.path).length, 0);
+  assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].id, id);
+  assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 503);
+
+  assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
+  await waitForMessage(message => message.path === '/accounts/with-risk-status');
+  assert.deepEqual(messages.filter(message => message.path).map(message => message.path), ['/accounts/with-risk-status']);
+  const calculation = await (await fetch(`${base}/api/signals/${id}/calculation`)).json();
+  assert.equal(calculation.balance, '10000000000000');
+  assert.equal(calculation.margin, '100000000000');
+  assert.equal(calculation.notional, '500000000000');
+  assert.equal(calculation.marketPrice, '100000000000000');
+  child.send('multiple-accounts');
+  await waitForMessage(message => message.multiple);
+  assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 409);
+  child.send('single-account');
+  await waitForMessage(message => message.single);
+  child.send('change-balance');
+  await waitForMessage(message => message.changed);
+  const approval = () => fetch(`${base}/api/signals/${id}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(calculation),
+  });
+  assert.equal((await approval()).status, 409);
+  const updated = await (await fetch(`${base}/api/signals/${id}/calculation`)).json();
+  const approved = await fetch(`${base}/api/signals/${id}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(updated),
+  });
+  assert.deepEqual(await approved.json(), { status: 'approved', orderCreated: false });
+  assert.equal((await approval()).status, 409);
+  assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].balance, updated.balance);
+  assert.equal((await fetch(`${base}/api/positions`)).status, 200);
+
+  const positionPath = '/positions/00000000-0000-4000-8000-000000000002';
+  const closing = fetch(`${base}/api${positionPath.replace('/positions/', '/positions/close/')}`, { method: 'POST' });
+  await waitForMessage(message => message.path === positionPath);
+  assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
+  assert.equal((await closing).status, 500);
+  assert.equal((await fetch(`${base}/api/positions`)).status, 503);
+  assert.equal(messages.some(message => message.path === '/orders'), false);
+
+  child.send('delay-init');
+  await waitForMessage(message => message.delayed);
+  const previousAccountCalls = messages.filter(item => item.path === '/accounts/with-risk-status').length;
+  const starting = fetch(`${base}/api/work/start`, { method: 'POST' });
+  await waitForMessage(message => message.path === '/accounts/with-risk-status' &&
+    messages.filter(item => item.path === '/accounts/with-risk-status').length > previousAccountCalls);
+  assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
+  child.send('finish-init');
+  assert.equal((await starting).status, 409);
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
+});

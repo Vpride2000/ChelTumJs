@@ -43,6 +43,12 @@ Open your browser and navigate to:
 http://localhost:3000
 ```
 
+Check **Начать работу** to connect to UPSACEL and load the dashboard. It starts
+unchecked after a page load or server restart. Uncheck it to stop dashboard API
+requests; this stops the server session for all dashboard tabs. Requests already
+sent may have reached UPSACEL and cannot necessarily be undone. Other programs
+using the same API key are not controlled by this checkbox.
+
 You should see the trading dashboard with:
 - Account balance and PnL
 - Current positions
@@ -52,6 +58,13 @@ You should see the trading dashboard with:
 ---
 
 ## 📊 Dashboard Features
+
+### Telegram requests
+Confirm a valid signal in the bot, then open **Заявки из Telegram**. Enable
+**Начать работу** and choose **Рассчитать** to review the current balance,
+1% margin, 5× leverage, estimated notional, signal prices and BTC/USD index.
+Approving or rejecting records a decision only; no order is submitted.
+The dashboard currently has no authentication; anyone with access can decide.
 
 ### Account Summary (Top)
 - **Баланс** - Your account balance
@@ -70,11 +83,14 @@ You should see the trading dashboard with:
 
 ### Open Position Form
 Quick way to open a new position:
-1. Enter **Тикер** (e.g., BTC/USD, ETH/USD)
-2. Choose **Направление** (Long or Short)
-3. Enter **Количество** (position size)
-4. Set **Плечо** (leverage, default 1)
-5. Click **Открыть позицию**
+The dashboard uses BTC/USD; there is no ticker selection.
+1. Choose **Направление** (Long or Short)
+2. Enter **Количество** (position size)
+3. Set **Плечо** (leverage, default 1)
+4. Click **Открыть позицию**
+
+The current submission forms are not compatible with the server endpoints and
+cannot open positions or create orders until that integration is fixed.
 
 ### Active Orders
 - Lists all pending orders
@@ -84,7 +100,7 @@ Quick way to open a new position:
 ### Create Order Form
 Advanced order creation:
 1. Select **Тип ордера** (Market, Limit, Stop, Stop Market)
-2. Set parameters (ticker, side, quantity)
+2. Set parameters (side, quantity); the ticker is BTC/USD
 3. For Limit/Stop orders, enter **Цена**
 4. Click **Создать ордер**
 
@@ -110,9 +126,12 @@ Advanced order creation:
 ## 🔄 Auto-Updates
 
 Dashboard updates data automatically:
-- **Connection status** - Every 5 seconds
-- **Positions & Orders** - Every 30 seconds
+- **Connection status, positions & orders** - Every 30 seconds, in one refresh
 - **User actions** - Immediate refresh
+
+If UPSACEL returns HTTP 429, dashboard reads pause until `Retry-After` expires
+(or for 60 seconds if it is absent). Other tabs and applications sharing the
+same API key also count against its rate limit.
 
 ---
 
@@ -169,10 +188,8 @@ Dashboard works on all devices:
 3. Check if positions are open in UPSACEL app
 
 ### Order not created
-1. Check **Количество** (quantity) > 0
-2. Verify **Тикер** format (should be like BTC/USD)
-3. Ensure sufficient account balance
-4. Check instrument trading limits
+The dashboard's order submission integration is currently incompatible with
+the server endpoints.
 
 ### Dashboard loads slowly
 1. Reduce browser tabs/extensions

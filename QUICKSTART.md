@@ -72,7 +72,7 @@ npm run server
 ```
 🚀 Trading UI server running at http://localhost:3000
 📡 API key configured: Yes ✓
-📡 Manager initialized: Yes ✓ (Account: xxxxx-xxxxx)
+📡 Работа остановлена до включения в дашборде.
 ```
 
 ### 5. Проверка здоровья системы
@@ -83,7 +83,8 @@ npm run server
 npm run diagnose
 ```
 
-Это покажет статус всех API endpoints.
+Это покажет статус всех API endpoints. Для проверки торговых endpoints сначала
+включите **«Начать работу»** в дашборде; иначе они ответят HTTP 503.
 
 ## 🌐 Доступ к приложению
 
@@ -91,6 +92,8 @@ npm run diagnose
 ```
 http://localhost:3000
 ```
+
+Установите флажок **«Начать работу»**, чтобы подключиться к UPSACEL.
 
 ## 📡 REST API
 
@@ -104,11 +107,13 @@ curl http://localhost:3000/api/health
 {
   "status": "ok",
   "service": "UPSACEL Trading Dashboard",
-  "manager_initialized": true,
+  "manager_initialized": false,
   "uptime": 123.456,
   "timestamp": "2026-12-06T18:00:00.000Z"
 }
 ```
+
+До включения работы значение `manager_initialized` равно `false`.
 
 ### Account Summary
 ```bash

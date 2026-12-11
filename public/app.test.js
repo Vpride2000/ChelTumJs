@@ -1,0 +1,418 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { runInNewContext } from 'node:vm';
+
+async function loadApp(context, { enabled = true } = {}) {
+  runInNewContext(await readFile(new URL('./app.js', import.meta.url), 'utf8'), context);
+  if (enabled) runInNewContext('workEnabled = true', context);
+}
+
+test('trading forms use BTC/USD without asking for a ticker', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
+  assert.match(html, /Открыть позицию — BTC\/USD/);
+  assert.match(html, /Создать ордер — BTC\/USD/);
+
+  const elements = {
+    side: { value: 'long' }, quantity: { value: '2' }, leverage: { value: '1' },
+    orderType: { value: 'limit' }, orderSide: { value: 'short' },
+    orderQuantity: { value: '3' }, orderPrice: { value: '100' },
+    openPositionForm: { reset() {} }, createOrderForm: { reset() {} },
+    toast: { classList: { remove() {} } },
+  };
+  const requests = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) {
+        assert.ok(elements[id], `Unexpected element: ${id}`);
+        return elements[id];
+      },
+    },
+    setTimeout() {},
+    recordRequest(endpoint, payload) { requests.push({ endpoint, payload }); },
+  };
+  await loadApp(context);
+  runInNewContext('api.post = async (endpoint, payload) => recordRequest(endpoint, payload)', context);
+  await context.openPosition();
+  await context.createOrder();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].payload.ticker, 'BTC/USD');
+  assert.equal(requests[1].payload.ticker, 'BTC/USD');
+});
+
+test('Telegram request shows details, requires a fresh calculation and records approval without an order', async () => {
+  const id = '0123456789abcdef01234567';
+  const list = { innerHTML: '' };
+  const toast = { classList: { remove() {} } };
+  const requests = [];
+  let status = 'pending';
+  const calculation = { accountId: 'account', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000' };
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(name) { return name === 'signalsList' ? list : toast; },
+    },
+    confirm: () => true,
+    setTimeout() {},
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method, body: options.body });
+      if (url.endsWith('/calculation')) return { ok: true, json: async () => calculation };
+      if (url.endsWith('/approve')) {
+        status = 'approved';
+        return { ok: true, json: async () => ({ status, orderCreated: false }) };
+      }
+      return { ok: true, json: async () => [{
+        id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
+        expiresAt: 1700086400000, entry: '100000', stop: '90000', status,
+        ...(status === 'approved' ? calculation : {}),
+      }] };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  await context.loadSignals();
+  assert.match(list.innerHTML, /Рассчитать<\/button>/);
+  assert.match(list.innerHTML, /disabled>Одобрить без ордера/);
+  assert.match(list.innerHTML, /ТВХ \(ориентир\): 100000; SL: 90000/);
+  runInNewContext('workEnabled = true', context);
+  await context.calculateSignal(id);
+  assert.match(list.innerHTML, /баланс: 10000; маржа: 100/);
+  assert.match(list.innerHTML, /номинал \(оценка\): 500/);
+  assert.match(list.innerHTML, /индексная цена|Индексная цена/);
+  assert.doesNotMatch(list.innerHTML, /disabled>Одобрить без ордера/);
+  await context.approveSignal(id);
+  assert.deepEqual(JSON.parse(requests.find(request => request.url.endsWith('/approve')).body), {
+    accountId: 'account', balance: '10000000000000',
+  });
+  assert.match(list.innerHTML, /Одобрена без ордера/);
+  assert.equal(requests.some(request => request.url === '/api/orders'), false);
+});
+
+test('position close button uses idx and sends it to the server', async () => {
+  const list = { innerHTML: '' };
+  const toast = { textContent: '', className: '', classList: { remove() {} } };
+  const requests = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'positionsList' ? list : toast; },
+    },
+    confirm: () => true,
+    setTimeout() {},
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method });
+      return { ok: true, json: async () => ({}) };
+    },
+  };
+  await loadApp(context);
+  runInNewContext('refreshData = () => {}', context);
+  const id = '00000000-0000-4000-8000-000000000001';
+  context.updatePositions([{ idx: id, ticker: 'BTC/USD' }]);
+  assert.ok(list.innerHTML.includes(`closePosition('${id}')`));
+  await context.closePosition(id);
+  assert.deepEqual(requests, [{ url: `/api/positions/close/${id}`, method: 'POST' }]);
+
+  context.updatePositions([{ ticker: 'BTC/USD' }]);
+  assert.match(list.innerHTML, /disabled title="Не указан корректный ID позиции"/);
+  assert.doesNotMatch(list.innerHTML, /onclick="closePosition/);
+});
+
+test('positions show fp9 amounts and estimates from the account market snapshot', async () => {
+  const list = { innerHTML: '' };
+  const context = {
+    document: { addEventListener() {}, getElementById() { return list; } },
+  };
+  await loadApp(context);
+  const position = {
+    idx: '00000000-0000-4000-8000-000000000001',
+    market: 'market-id', direction: 'long', size: '500000000',
+    notional: '50000000000000', margin: '10000000000000',
+  };
+  const market = {
+    id: 'market-id',
+    config: { ticker: 'BTC/USD', quoteAsset: 'USD' },
+    state: { indexPrice: '110000000000000' },
+  };
+  context.updatePositions([position], [market]);
+  assert.match(list.innerHTML, /BTC\/USD/);
+  assert.match(list.innerHTML, /Количество<\/span>\s*<span class="value">0\.5/);
+  assert.match(list.innerHTML, /Цена входа<\/span>\s*<span class="value">100,000\.00 USD/);
+  assert.match(list.innerHTML, /Индексная цена<\/span>\s*<span class="value">110,000\.00 USD/);
+  assert.match(list.innerHTML, /5,000\.00 USD/);
+  assert.match(list.innerHTML, /50\.00%/);
+
+  context.updatePositions([{ ...position, direction: 'short' }], [market]);
+  assert.match(list.innerHTML, /-5,000\.00 USD/);
+  assert.match(list.innerHTML, /-50\.00%/);
+
+  context.updatePositions([{ ...position, size: '0', margin: '0' }], []);
+  assert.match(list.innerHTML, /Количество<\/span>\s*<span class="value">0/);
+  assert.match(list.innerHTML, /Цена входа<\/span>\s*<span class="value">-/);
+  assert.match(list.innerHTML, /Индексная цена<\/span>\s*<span class="value">-/);
+  assert.doesNotMatch(list.innerHTML, /NaN|Infinity|undefined/);
+});
+
+test('orders show the correct amount units and fp9 trigger and limit prices', async () => {
+  const list = { innerHTML: '' };
+  const context = {
+    document: { addEventListener() {}, getElementById() { return list; } },
+  };
+  await loadApp(context);
+  const market = { id: 'market-id', config: { ticker: 'BTC/USD', quoteAsset: 'USD' } };
+  const order = {
+    id: 'order-id', market: 'market-id', type: 'stop_limit', direction: 'long',
+    status: 'active', sizeMode: 'quote', amount: '125500000000',
+    triggerPrice: '100000000000000', limitPrice: '101000000000000',
+  };
+  context.updateOrders([order], [market]);
+  assert.match(list.innerHTML, /BTC\/USD/);
+  assert.match(list.innerHTML, /stop_limit - long/);
+  assert.match(list.innerHTML, /Резерв \(валюта котировки\)<\/span>\s*<span class="value">125\.5/);
+  assert.match(list.innerHTML, /100,000\.00 USD/);
+  assert.match(list.innerHTML, /101,000\.00 USD/);
+  assert.doesNotMatch(list.innerHTML, /Наполнено/);
+
+  context.updateOrders([{ ...order, type: 'stop', positionId: 'position-id', amount: '500000000', triggerPrice: '0' }], [market]);
+  assert.match(list.innerHTML, /Количество \(базовый актив\)<\/span>\s*<span class="value">0\.5/);
+  assert.match(list.innerHTML, /Цена срабатывания<\/span>\s*<span class="value">-/);
+
+  context.updateOrders([{ ...order, sizeMode: 'base', baseSize: '250000000' }], [market]);
+  assert.match(list.innerHTML, /Количество \(базовый актив\)<\/span>\s*<span class="value">0\.25/);
+});
+
+test('refresh displays positions and orders before requesting account markets', async () => {
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText',
+  ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
+  const button = {};
+  const requests = [];
+  const responses = {
+    '/api/account-summary': {},
+    '/api/positions': [{ market: 'market-id', size: '1000000000', notional: '1000000000', direction: 'long' }],
+    '/api/orders': [],
+    '/api/markets': [{ id: 'market-id', config: { ticker: 'BTC/USD', quoteAsset: 'USD' }, state: { indexPrice: '2000000000' } }],
+  };
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+      querySelector() { return button; },
+    },
+    setTimeout() {},
+    fetch: async (url) => {
+      requests.push(url);
+      return { ok: true, json: async () => responses[url] };
+    },
+  };
+  await loadApp(context);
+  await context.refreshData();
+  assert.deepEqual(requests, ['/api/account-summary', '/api/positions', '/api/orders', '/api/markets']);
+  assert.match(elements.positionsList.innerHTML, /BTC\/USD/);
+  assert.match(elements.positionsList.innerHTML, /2\.00 USD/);
+  assert.equal(button.disabled, false);
+
+  context.fetch = async (url) => {
+    if (url === '/api/markets') {
+      return { ok: false, json: async () => ({ message: 'Markets unavailable' }) };
+    }
+    return { ok: true, json: async () => responses[url] };
+  };
+  await context.refreshData();
+  assert.match(elements.positionsList.innerHTML, /Количество<\/span>\s*<span class="value">1/);
+  assert.match(elements.positionsList.innerHTML, /Индексная цена<\/span>\s*<span class="value">-/);
+  assert.equal(elements.toast.textContent, 'Markets unavailable');
+  assert.equal(button.disabled, false);
+});
+
+test('automatic refresh uses one 30-second timer and does not overlap', async () => {
+  let onReady;
+  const timers = [];
+  let release;
+  const requests = [];
+  const button = {};
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText', 'workControls',
+  ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
+  const checkbox = { checked: false, addEventListener() {} };
+  elements.workEnabled = checkbox;
+  const context = {
+    document: {
+      addEventListener(event, callback) { if (event === 'DOMContentLoaded') onReady = callback; },
+      getElementById(id) { return elements[id]; },
+      querySelector() { return button; },
+    },
+    setTimeout() {},
+    setInterval(callback, delay) { timers.push({ callback, delay }); },
+    fetch: async (url) => {
+      requests.push(url);
+      if (url === '/api/account-summary') {
+        await new Promise(resolve => { release = resolve; });
+      }
+      return { ok: true, json: async () => url === '/api/account-summary' ? {} : [] };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  onReady();
+  assert.deepEqual(timers.map(timer => timer.delay), [30000]);
+  await timers[0].callback();
+  assert.deepEqual(requests, []);
+  checkbox.checked = true;
+  const activation = context.setWorkEnabled(checkbox);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
+  await timers[0].callback();
+  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
+  release();
+  await activation;
+  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders']);
+  assert.equal(elements.statusText.textContent, 'Connected ✓');
+  assert.equal(button.disabled, false);
+  checkbox.checked = false;
+  await context.setWorkEnabled(checkbox);
+  assert.equal(elements.workControls.disabled, true);
+  assert.equal(elements.statusText.textContent, 'Остановлено');
+  await timers[0].callback();
+  assert.equal(requests[requests.length - 1], '/api/work/stop');
+});
+
+test('stopping during a refresh prevents further requests and keeps the stopped status', async () => {
+  let release;
+  const requests = [];
+  const button = {};
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText', 'workControls',
+  ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+      querySelector() { return button; },
+    },
+    setTimeout() {},
+    fetch: async (url) => {
+      requests.push(url);
+      if (url === '/api/account-summary') await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({}) };
+    },
+  };
+  await loadApp(context);
+  const refresh = context.refreshData();
+  const checkbox = { checked: false };
+  await context.setWorkEnabled(checkbox);
+  release();
+  await refresh;
+  assert.deepEqual(requests, ['/api/account-summary', '/api/work/stop']);
+  assert.equal(elements.statusText.textContent, 'Остановлено');
+  assert.equal(elements.workControls.disabled, true);
+  await assert.rejects(runInNewContext('api.get("/positions")', context), /Работа остановлена/);
+  assert.equal(requests.length, 2);
+});
+
+test('failed activation leaves work and controls disabled', async () => {
+  const elements = {
+    workControls: { disabled: true },
+    statusText: {},
+    connectionStatus: { classList: { add() {} } },
+    toast: { classList: { remove() {} } },
+  };
+  const requests = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+    },
+    setTimeout() {},
+    fetch: async (url) => {
+      requests.push(url);
+      return { ok: false, status: 503, json: async () => ({ message: 'Unavailable' }) };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  const checkbox = { checked: true };
+  await context.setWorkEnabled(checkbox);
+  assert.deepEqual(requests, ['/api/work/start']);
+  assert.equal(checkbox.checked, false);
+  assert.equal(checkbox.disabled, false);
+  assert.equal(elements.workControls.disabled, true);
+  assert.equal(elements.toast.textContent, 'Unavailable');
+});
+
+test('read refresh waits for Retry-After after a 429', async () => {
+  let now = 1000000;
+  const requests = [];
+  const button = {};
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText',
+  ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
+  class Clock extends Date {
+    static now() { return now; }
+  }
+  const context = {
+    Date: Clock,
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+      querySelector() { return button; },
+    },
+    setTimeout() {},
+    fetch: async (url) => {
+      requests.push(url);
+      if (requests.length === 1) {
+        return {
+          ok: false, status: 429, headers: { get: () => '120' },
+          json: async () => ({ message: 'Rate limit exceeded' }),
+        };
+      }
+      return { ok: true, json: async () => url === '/api/account-summary' ? {} : [] };
+    },
+  };
+  await loadApp(context);
+  await context.refreshData({ automatic: true });
+  assert.equal(elements.toast.textContent, 'Rate limit exceeded');
+  assert.equal(elements.statusText.textContent, 'Connection Error ✗');
+  now += 119000;
+  await context.refreshData({ automatic: true });
+  assert.equal(requests.length, 1);
+  await context.refreshData();
+  assert.match(elements.toast.textContent, /1 сек/);
+  assert.equal(requests.length, 1);
+  now += 1000;
+  await context.refreshData({ automatic: true });
+  assert.equal(requests.length, 4);
+  assert.equal(elements.statusText.textContent, 'Connected ✓');
+});
+
+test('a 429 without Retry-After pauses reads for 60 seconds', async () => {
+  let now = 1000000;
+  let requests = 0;
+  class Clock extends Date {
+    static now() { return now; }
+  }
+  const element = { classList: { add() {}, remove() {} } };
+  const context = {
+    Date: Clock,
+    document: {
+      addEventListener() {},
+      getElementById() { return element; },
+      querySelector() { return {}; },
+    },
+    setTimeout() {},
+    fetch: async () => {
+      requests += 1;
+      return { ok: false, status: 429, headers: { get: () => null }, json: async () => ({ message: 'Rate limit exceeded' }) };
+    },
+  };
+  await loadApp(context);
+  await context.refreshData({ automatic: true });
+  now += 59000;
+  await context.refreshData({ automatic: true });
+  assert.equal(requests, 1);
+  now += 1000;
+  await context.refreshData({ automatic: true });
+  assert.equal(requests, 2);
+});

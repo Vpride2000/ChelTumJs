@@ -13,8 +13,8 @@
             <div class="header-content">
                 <h1>📈 UPSACEL Trading Dashboard</h1>
                 <div class="header-info">
-                    <span class="status" id="connectionStatus">●</span>
-                    <span id="statusText">Connecting...</span>
+                    <span class="status error" id="connectionStatus">●</span>
+                    <span id="statusText">Остановлено</span>
                 </div>
             </div>
         </header>
@@ -28,8 +28,8 @@
                     изменить параметры здесь нельзя.
                 </p>
                 <p class="signal-settings-notice">
-                    Telegram-бот работает только в режиме наблюдения: подтверждение тестовое и ордер не создаётся.
-                    Существующие ручные торговые операции сайта этими правилами не ограничены.
+                    Подтверждённые в Telegram заявки поступают на сайт. Одобрение на сайте не создаёт ордер.
+                    Сайт не защищён авторизацией: любой посетитель может одобрить или отклонить заявку.
                 </p>
 
                 <h3>Действующие правила предпросмотра</h3>
@@ -64,15 +64,15 @@
                     </div>
                     <div class="signal-setting">
                         <dt>Подтверждение</dt>
-                        <dd>Только автор сигнала может нажать тестовую кнопку. Она одноразовая и действует не дольше срока сигнала; ордер не отправляется.</dd>
+                        <dd>Только автор сигнала может передать заявку на сайт. Одобрение на сайте не отправляет ордер.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Повторы и память</dt>
-                        <dd>Повторы блокируются отдельно для каждого пользователя. До 100 записей на пользователя и 1000 всего; после перезапуска история сбрасывается.</dd>
+                        <dd>Повторы блокируются отдельно для каждого пользователя на срок действия сигнала. До 100 ожидающих заявок на пользователя и 1000 всего; история сохраняется.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Котировка</dt>
-                        <dd>Цена BTCUSDT в сигнале может отличаться от цены рынка BTC в UPSACEL. Сопоставление рынка пока не выполняется.</dd>
+                        <dd>Цена BTCUSDT в сигнале может отличаться от цены BTC/USD. ТВХ служит ориентиром для предполагаемого рыночного входа.</dd>
                     </div>
                 </dl>
                 <h3>Пример формата сигнала</h3>
@@ -86,15 +86,15 @@
                 <dl class="signal-settings-grid">
                     <div class="signal-setting">
                         <dt>Режим сделок</dt>
-                        <dd>Только демо-счёт; лимитный вход по сигналу со стоп-лоссом и отдельным подтверждением.</dd>
+                        <dd>Отправка ордеров пока не реализована; заявка предполагает рыночный вход со стоп-лоссом и отдельным подтверждением.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Лимиты входов</dt>
-                        <dd>До 10 входов в сутки по МСК; одна позиция BTC и один ожидающий вход.</dd>
+                        <dd>Дополнительные лимиты входов сейчас не применяются.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Размер и плечо</dt>
-                        <dd>Плечо 1×; номинал позиции до $1 000; расчётный риск на сделку до $25.</dd>
+                        <dd>В заявке: плечо 5×, маржа 1% текущего баланса; номинал — оценочно в 5 раз больше.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Дневной лимит</dt>
@@ -114,6 +114,22 @@
                 </p>
             </details>
 
+            <section class="card">
+                <label for="workEnabled">
+                    <input type="checkbox" id="workEnabled" autocomplete="off">
+                    Начать работу
+                </label>
+                <p>Пока работа остановлена, запросы к UPSACEL не отправляются, а показанные данные не обновляются.</p>
+            </section>
+
+            <section class="card">
+                <h2>Заявки из Telegram</h2>
+                <p>Только предпросмотр: одобрение не создаёт ордер. Сайт не защищён авторизацией.</p>
+                <button class="btn btn-primary" type="button" onclick="loadSignals()">Обновить заявки</button>
+                <div id="signalsList"><p class="empty-state">Загрузка заявок...</p></div>
+            </section>
+
+            <fieldset id="workControls" class="work-controls" disabled>
             <!-- Summary Section -->
             <section class="card summary-card">
                 <h2>Аккаунт</h2>
@@ -151,12 +167,8 @@
 
             <!-- Open Position Form -->
             <section class="card">
-                <h2>Открыть позицию</h2>
+                <h2>Открыть позицию — BTC/USD</h2>
                 <form id="openPositionForm" class="form-grid">
-                    <div class="form-group">
-                        <label for="ticker">Тикер:</label>
-                        <input type="text" id="ticker" placeholder="e.g., BTC/USD" required>
-                    </div>
                     <div class="form-group">
                         <label for="side">Направление:</label>
                         <select id="side" required>
@@ -186,12 +198,8 @@
 
             <!-- Create Order Form -->
             <section class="card">
-                <h2>Создать ордер</h2>
+                <h2>Создать ордер — BTC/USD</h2>
                 <form id="createOrderForm" class="form-grid">
-                    <div class="form-group">
-                        <label for="orderTicker">Тикер:</label>
-                        <input type="text" id="orderTicker" placeholder="e.g., BTC/USD" required>
-                    </div>
                     <div class="form-group">
                         <label for="orderType">Тип ордера:</label>
                         <select id="orderType" required>
@@ -219,6 +227,7 @@
                     <button type="submit" class="btn btn-success">Создать ордер</button>
                 </form>
             </section>
+            </fieldset>
         </main>
     </div>
 
