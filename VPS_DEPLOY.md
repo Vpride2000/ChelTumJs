@@ -271,6 +271,8 @@ jobs:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
+          test -n "$SSH_KEY" || { echo "::error::VPS_SSH_KEY is missing"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "::error::VPS_KNOWN_HOSTS is missing"; exit 1; }
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
@@ -282,6 +284,9 @@ jobs:
           VPS_PORT: ${{ secrets.VPS_PORT }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
+          test -n "$VPS_HOST" || { echo "::error::VPS_HOST is missing"; exit 1; }
+          test -n "$VPS_PORT" || { echo "::error::VPS_PORT is missing"; exit 1; }
+          test -n "$VPS_USER" || { echo "::error::VPS_USER is missing"; exit 1; }
           ssh -o StrictHostKeyChecking=yes -p "$VPS_PORT" "$VPS_USER@$VPS_HOST" \
             bash -s -- "$GITHUB_SHA" <<'REMOTE'
           set -eu
