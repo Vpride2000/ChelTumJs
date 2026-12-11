@@ -120,11 +120,13 @@ async function signalCalculation(activeManager) {
     activeManager.client.getAccountRiskStatus(accountId),
     activeManager.client.getMarkets(accountId),
   ]);
-  const btcMarkets = Array.isArray(markets) ? markets.filter(market => market.config?.ticker === 'BTC/USD') : [];
+  const btcMarkets = Array.isArray(markets)
+    ? markets.filter(market => market.config?.baseAsset === 'BTC' && market.config?.quoteAsset === 'USD')
+    : [];
   const market = btcMarkets[0];
   if (btcMarkets.length !== 1 || typeof market.state?.indexPrice !== 'string' ||
       !/^[1-9]\d*$/.test(market.state.indexPrice)) {
-    const error = new Error('Не удалось получить индексную цену единственного рынка BTC/USD.');
+    const error = new Error('Не удалось получить индексную цену единственного рынка с активами BTC и USD.');
     error.statusCode = 409;
     throw error;
   }
@@ -142,7 +144,7 @@ async function signalCalculation(activeManager) {
   }
   return {
     accountId, balance: balance.toString(), margin: margin.toString(), notional: (margin * 5n).toString(),
-    marketPrice: market.state.indexPrice,
+    marketPrice: market.state.indexPrice, marketTicker: market.config.ticker,
   };
 }
 

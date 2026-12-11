@@ -48,7 +48,7 @@ test('Telegram request shows details, requires a fresh calculation and records a
   const toast = { classList: { remove() {} } };
   const requests = [];
   let status = 'pending';
-  const calculation = { accountId: 'account', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000' };
+  const calculation = { accountId: 'account', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000', marketTicker: 'BTC/USDT' };
   const context = {
     document: {
       addEventListener() {},
@@ -79,7 +79,7 @@ test('Telegram request shows details, requires a fresh calculation and records a
   await context.calculateSignal(id);
   assert.match(list.innerHTML, /баланс: 10000; маржа: 100/);
   assert.match(list.innerHTML, /номинал \(оценка\): 500/);
-  assert.match(list.innerHTML, /индексная цена|Индексная цена/);
+  assert.match(list.innerHTML, /Индексная цена рынка BTC\/USDT/);
   assert.doesNotMatch(list.innerHTML, /disabled>Одобрить без ордера/);
   await context.approveSignal(id);
   assert.deepEqual(JSON.parse(requests.find(request => request.url.endsWith('/approve')).body), {

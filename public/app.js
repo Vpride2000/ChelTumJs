@@ -143,7 +143,7 @@ function renderSignals() {
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
       баланс: ${amount(calculation?.balance)}; маржа: ${amount(calculation?.margin)};
       номинал (оценка): ${amount(calculation?.notional)}</p>
-      ${calculation?.marketPrice ? `<p>Индексная цена BTC/USD на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
+      ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
       <p>Номинал указан приблизительно, без комиссий и проскальзывания. SL не гарантирует ограничение убытка.</p>
       ${item.status === 'pending' && validId ? `
         <button class="btn btn-primary" type="button" onclick="calculateSignal('${item.id}')" ${workEnabled ? '' : 'disabled'}>Рассчитать</button>

@@ -21,6 +21,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     let delayInitialization = false;
     let balance = '10000000000000';
     let multipleAccounts = false;
+    let marketMode = 'normal';
     let finishInitialization;
     process.on('message', message => {
       if (message === 'delay-init') {
@@ -38,6 +39,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       } else if (message === 'single-account') {
         multipleAccounts = false;
         process.send({ single: true });
+      } else if (message.startsWith('market:')) {
+        marketMode = message.slice(7);
+        process.send({ marketMode });
       }
     });
     globalThis.fetch = async (url, options) => {
@@ -55,7 +59,15 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
         return new Response(JSON.stringify({ currentBalance: balance }), { headers: { 'content-type': 'application/json' } });
       }
       if (path === '/v2/markets') {
-        return new Response(JSON.stringify([{ config: { ticker: 'BTC/USD' }, state: { indexPrice: '100000000000000' } }]), { headers: { 'content-type': 'application/json' } });
+        const market = {
+          config: { ticker: 'BTC/USDT', baseAsset: 'BTC', quoteAsset: 'USD' },
+          state: { indexPrice: marketMode === 'bad-price' ? '0' : '100000000000000' }
+        };
+        const markets = marketMode === 'missing' ? [] : marketMode === 'duplicate' ? [market, market] : [
+          { config: { ticker: 'BTC/EUR', baseAsset: 'BTC', quoteAsset: 'EUR' }, state: { indexPrice: '1' } },
+          market
+        ];
+        return new Response(JSON.stringify(markets), { headers: { 'content-type': 'application/json' } });
       }
       if (path === '/positions/00000000-0000-4000-8000-000000000002') {
         return new Promise((resolve, reject) => {
@@ -110,6 +122,14 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal(calculation.margin, '100000000000');
   assert.equal(calculation.notional, '500000000000');
   assert.equal(calculation.marketPrice, '100000000000000');
+  assert.equal(calculation.marketTicker, 'BTC/USDT');
+  for (const mode of ['missing', 'duplicate', 'bad-price']) {
+    child.send(`market:${mode}`);
+    await waitForMessage(message => message.marketMode === mode);
+    assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 409);
+  }
+  child.send('market:normal');
+  await waitForMessage(message => message.marketMode === 'normal');
   child.send('multiple-accounts');
   await waitForMessage(message => message.multiple);
   assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 409);
