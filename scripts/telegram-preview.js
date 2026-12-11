@@ -25,7 +25,6 @@ while (!controller.signal.aborted) {
       if (!Number.isSafeInteger(update.update_id)) {
         throw new Error('Telegram API вернул сообщение без корректного update_id.');
       }
-      store.close();
       try {
         await processUpdate(update);
       } catch (error) {
@@ -40,3 +39,4 @@ while (!controller.signal.aborted) {
     await new Promise(resolve => setTimeout(resolve, 5000));
   }
 }
+store.close();
