@@ -1,16 +1,14 @@
 import 'dotenv/config';
-import { createPreviewProcessor, createTelegramClient } from '../lib/telegram-preview.js';
+import { createPreviewProcessor, createTelegramClient, isUndeliverableUpdate } from '../lib/telegram-preview.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
-const userIdText = process.env.TELEGRAM_ALLOWED_USER_ID;
-if (!token || !/^[1-9]\d*$/.test(userIdText || '') || !Number.isSafeInteger(Number(userIdText))) {
-  console.error('Укажите TELEGRAM_BOT_TOKEN и числовой TELEGRAM_ALLOWED_USER_ID в .env.');
+if (!token) {
+  console.error('Укажите TELEGRAM_BOT_TOKEN в .env.');
   process.exit(1);
 }
 
-const allowedUserId = Number(userIdText);
 const telegram = createTelegramClient(token);
-const processUpdate = createPreviewProcessor(allowedUserId, telegram);
+const processUpdate = createPreviewProcessor(telegram);
 const controller = new AbortController();
 process.on('SIGINT', () => controller.abort());
 process.on('SIGTERM', () => controller.abort());
@@ -25,7 +23,12 @@ while (!controller.signal.aborted) {
       if (!Number.isSafeInteger(update.update_id)) {
         throw new Error('Telegram API вернул сообщение без корректного update_id.');
       }
-      await processUpdate(update);
+      try {
+        await processUpdate(update);
+      } catch (error) {
+        if (!isUndeliverableUpdate(error)) throw error;
+        console.error('Не удалось доставить ответ пользователю:', error.message);
+      }
       offset = update.update_id + 1;
     }
   } catch (error) {
