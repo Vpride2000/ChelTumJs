@@ -8,9 +8,11 @@
     "status": "node scripts/status.js",
     "start": "node examples/quickstart.js",
     "server": "node server.js",
+    "telegram:identify": "node scripts/telegram-identify.js",
+    "telegram:preview": "node scripts/telegram-preview.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "lint": "node --check lib/client.js && node --check lib/index.js && node --check lib/trade-manager.js && node --check examples/dashboard-setup.js && node --check examples/quickstart.js && node --check examples/trade-manager-example.js && node --check server.js && node --check public/app.js",
+    "lint": "node --check lib/client.js && node --check lib/index.js && node --check lib/trade-manager.js && node --check lib/telegram-signal.js && node --check lib/telegram-preview.js && node --check scripts/telegram-identify.js && node --check scripts/telegram-preview.js && node --check examples/dashboard-setup.js && node --check examples/quickstart.js && node --check examples/trade-manager-example.js && node --check server.js && node --check public/app.js",
     "check": "node scripts/check-config.js",
     "diagnose": "node scripts/diagnostics.js"
   },
