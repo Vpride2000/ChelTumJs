@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
 import { openSignalStore } from './lib/signal-store.js';
 import { toFp9 } from './lib/client.js';
+import { randomBytes } from 'node:crypto';
 
 dotenv.config();
 
@@ -21,12 +22,19 @@ if (!process.env.UPSCALE_API_KEY) {
 
 const app = express();
 const signals = openSignalStore();
+signals.setAutoApprovalToken(null);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 let manager = null;
 let workController = null;
 let startAttempt = null;
+let autoApprovalToken = null;
+
+function disableAutoApproval() {
+  autoApprovalToken = null;
+  signals.setAutoApprovalToken(null);
+}
 
 // Middleware для обработки ошибок
 function asyncHandler(fn) {
@@ -99,6 +107,7 @@ app.post('/api/work/stop', (req, res) => {
   startAttempt = null;
   workController = null;
   if (controller) controller.abort();
+  disableAutoApproval();
   res.json({ enabled: false });
 });
 
@@ -122,6 +131,32 @@ app.post('/api/telegram/status', (req, res) => {
     return res.status(400).json({ message: 'Укажите enabled со значением true или false.' });
   }
   res.json({ enabled: signals.setTelegramEnabled(req.body.enabled) });
+});
+
+app.get('/api/auto-approval', (req, res) => {
+  res.json({
+    enabled: autoApprovalToken !== null,
+    available: manager !== null && process.env.SIGNAL_DEMO_EXECUTION_ENABLED === 'true',
+  });
+});
+
+app.post('/api/auto-approval', (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') {
+    return res.status(400).json({ message: 'Укажите enabled со значением true или false.' });
+  }
+  if (req.body.enabled) {
+    if (!manager || process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true') {
+      return res.status(409).json({ message: 'Включите работу и разрешите исполнение демо-заявок на сервере.' });
+    }
+    if (!autoApprovalToken) {
+      const token = randomBytes(32).toString('hex');
+      signals.setAutoApprovalToken(token);
+      autoApprovalToken = token;
+    }
+  } else {
+    disableAutoApproval();
+  }
+  res.json({ enabled: autoApprovalToken !== null, available: manager !== null && process.env.SIGNAL_DEMO_EXECUTION_ENABLED === 'true' });
 });
 
 async function signalCalculation(activeManager) {
@@ -176,27 +211,44 @@ app.get('/api/signals/:id/calculation', checkApiKey, asyncHandler(async (req, re
   res.json(calculation);
 }));
 
-app.post('/api/signals/:id/approve', checkApiKey, asyncHandler(async (req, res) => {
+function signalError(message, statusCode) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+async function executeSignal(id, expected, epoch = null) {
   if (process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true') {
-    return res.status(403).json({ message: 'Исполнение заявок на демо-счёте не включено на сервере.' });
+    throw signalError('Исполнение заявок на демо-счёте не включено на сервере.', 403);
   }
-  const signal = signals.getPending(req.params.id);
-  if (!signal) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
+  const signal = signals.getPending(id);
+  if (!signal) throw signalError('Заявка недоступна или срок истёк.', 409);
   const activeManager = manager;
-  const calculation = await signalCalculation(activeManager);
-  if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена. Одобрение отменено.' });
-  if (req.body?.balance !== calculation.balance || req.body?.accountId !== calculation.accountId ||
-      req.body?.marketId !== calculation.marketId) {
-    return res.status(409).json({ message: 'Баланс, счёт или рынок изменился. Обновите расчёт и подтвердите заново.' });
+  if (!activeManager) throw signalError('Работа остановлена. Заявка доступна для ручного подтверждения.', 503);
+  const canceled = () => manager !== activeManager || (epoch !== null && epoch !== autoApprovalToken) ||
+    process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true';
+  let calculation;
+  try {
+    calculation = await signalCalculation(activeManager);
+  } catch (error) {
+    if (canceled()) throw signalError('Работа или автоодобрение остановлены. Заявка доступна для ручного подтверждения.', 409);
+    throw error;
+  }
+  if (canceled()) {
+    throw signalError('Работа или автоодобрение остановлены. Заявка доступна для ручного подтверждения.', 409);
+  }
+  if (expected !== null && (expected.balance !== calculation.balance || expected.accountId !== calculation.accountId ||
+      expected.marketId !== calculation.marketId)) {
+    throw signalError('Баланс, счёт или рынок изменился. Обновите расчёт и подтвердите заново.', 409);
   }
   const stop = toFp9(signal.stop);
   const marketPrice = BigInt(calculation.marketPrice);
   if ((signal.direction === 'LONG' && stop >= marketPrice) ||
       (signal.direction === 'SHORT' && stop <= marketPrice)) {
-    return res.status(409).json({ message: 'Стоп-лосс недопустим относительно текущей цены рынка.' });
+    throw signalError('Стоп-лосс недопустим относительно текущей цены рынка.', 409);
   }
-  if (!signals.beginExecution(req.params.id, calculation)) {
-    return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
+  if (!signals.beginExecution(id, calculation)) {
+    throw signalError('Заявка недоступна или срок истёк.', 409);
   }
   let order;
   try {
@@ -210,19 +262,32 @@ app.post('/api/signals/:id/approve', checkApiKey, asyncHandler(async (req, res) 
       stopTriggerPrice: stop.toString(),
     });
   } catch (error) {
-    signals.finishExecution(req.params.id, 'execution_unknown', null, null, error.message);
+    signals.finishExecution(id, 'execution_unknown', null, null, error.message);
     console.error('Не удалось подтвердить результат отправки заявки:', error.message);
-    return res.status(502).json({ message: 'Результат отправки неизвестен. Проверьте ордера на демо-счёте; повторная отправка заблокирована.' });
+    throw signalError('Результат отправки неизвестен. Проверьте ордера на демо-счёте; повторная отправка заблокирована.', 502);
   }
   const orderStatuses = ['active', 'executed', 'canceled', 'canceled_by_update', 'canceled_by_position', 'canceled_by_error'];
   if (typeof order?.id !== 'string' || !orderStatuses.includes(order.status) ||
       order.trader !== calculation.accountId || order.market !== calculation.marketId ||
       order.stopTriggerPrice !== stop.toString()) {
-    signals.finishExecution(req.params.id, 'execution_unknown', null, null, 'Некорректный ответ UPSACEL.');
-    return res.status(502).json({ message: 'Ответ UPSACEL неполный. Проверьте ордера на демо-счёте; повторная отправка заблокирована.' });
+    signals.finishExecution(id, 'execution_unknown', null, null, 'Некорректный ответ UPSACEL.');
+    throw signalError('Ответ UPSACEL неполный. Проверьте ордера на демо-счёте; повторная отправка заблокирована.', 502);
   }
-  signals.finishExecution(req.params.id, 'submitted', order.id, order.status, null);
-  res.json({ status: 'submitted', orderId: order.id, orderStatus: order.status });
+  signals.finishExecution(id, 'submitted', order.id, order.status, null);
+  return { status: 'submitted', orderId: order.id, orderStatus: order.status };
+}
+
+app.post('/api/signals/:id/approve', checkApiKey, asyncHandler(async (req, res) => {
+  res.json(await executeSignal(req.params.id, req.body || {}));
+}));
+
+app.post('/api/signals/:id/auto-approve', asyncHandler(async (req, res) => {
+  const supplied = req.get('x-auto-approval-token');
+  if (!autoApprovalToken || typeof supplied !== 'string' || !/^[0-9a-f]{64}$/.test(supplied) ||
+      !signals.claimAutoApproval(req.params.id, supplied, autoApprovalToken)) {
+    return res.status(403).json({ message: 'Автоодобрение недоступно; проверьте заявку на сайте.' });
+  }
+  res.json(await executeSignal(req.params.id, null, autoApprovalToken));
 }));
 
 app.post('/api/signals/:id/reject', (req, res) => {
@@ -254,6 +319,27 @@ app.get('/api/positions/:positionId', checkApiKey, asyncHandler(async (req, res)
 app.get('/api/orders', checkApiKey, asyncHandler(async (req, res) => {
   const orders = await manager.client.getActiveOrders(manager.accountId);
   res.json(orders);
+}));
+
+app.get('/api/orders/history', checkApiKey, asyncHandler(async (req, res) => {
+  const rawOffset = req.query.offset ?? '0';
+  if (typeof rawOffset !== 'string' || !/^\d+$/.test(rawOffset) ||
+      !Number.isSafeInteger(Number(rawOffset)) || Number(rawOffset) > Number.MAX_SAFE_INTEGER - 20) {
+    return res.status(400).json({ message: 'Некорректное смещение истории ордеров.' });
+  }
+  const activeManager = manager;
+  const history = await activeManager.client.getOrdersHistoryByTicker(activeManager.accountId, 'BTC', {
+    limit: 20, offset: Number(rawOffset),
+  });
+  if (manager !== activeManager) {
+    return res.status(409).json({ message: 'Работа остановлена. Загрузка истории отменена.' });
+  }
+  if (!Array.isArray(history?.data) || history.data.length > 20 || !Number.isSafeInteger(history.totalCount) ||
+      history.totalCount < history.data.length ||
+      history.data.some(order => !order || typeof order.status !== 'string' || order.status === 'active')) {
+    return res.status(502).json({ message: 'UPSACEL вернул некорректную историю ордеров.' });
+  }
+  res.json(history);
 }));
 
 // Получить рынки и текущие цены для аккаунта

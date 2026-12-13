@@ -20,6 +20,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp, entry: '101', stop: '91',
   }, timestamp).id;
   store.telegramDecision(secondId, 123, 'confirm', timestamp);
+  store.setAutoApprovalToken('old-server-token');
   store.close();
   const childCode = `
     let delayInitialization = false;
@@ -54,6 +55,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       } else if (message === 'fail-order') {
         orderFailure = true;
         process.send({ orderFailure: true });
+      } else if (message === 'reset-order') {
+        orderFailure = false;
+        process.send({ orderReset: true });
       } else if (message === 'disable-execution') {
         delete process.env.SIGNAL_DEMO_EXECUTION_ENABLED;
         process.send({ executionDisabled: true });
@@ -91,6 +95,14 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
         ];
         return new Response(JSON.stringify(markets), { headers: { 'content-type': 'application/json' } });
       }
+      if (path === '/orders/00000000-0000-4000-8000-000000000001/BTC/history') {
+        const query = new URL(url).searchParams;
+        process.send({ historyLimit: query.get('limit'), historyOffset: query.get('offset') });
+        const result = query.get('offset') === '40'
+          ? { data: [{ status: 'active' }], totalCount: 1 }
+          : { data: [{ id: 'closed-id', status: 'executed' }], totalCount: 21 };
+        return new Response(JSON.stringify(result), { headers: { 'content-type': 'application/json' } });
+      }
       if (path === '/orders') {
         const order = JSON.parse(options.body);
         process.send({ order });
@@ -117,7 +129,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     env: { ...process.env, UPSCALE_API_KEY: 'test-key', PORT: '0', SIGNAL_DB_PATH: dbPath, SIGNAL_DEMO_EXECUTION_ENABLED: 'true' },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
+  let botStore;
   t.after(async () => {
+    if (botStore) botStore.close();
     if (child.exitCode === null) {
       child.kill();
       await new Promise(resolve => child.once('exit', resolve));
@@ -141,8 +155,19 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
 
   const { port } = await waitForMessage(message => message.port);
   const base = `http://127.0.0.1:${port}`;
+  botStore = openSignalStore(dbPath);
+  assert.equal(botStore.getAutoApprovalToken(), null);
+  assert.deepEqual(await (await fetch(`${base}/api/auto-approval`)).json(), { enabled: false, available: false });
+  const toggleAuto = enabled => fetch(`${base}/api/auto-approval`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
+  });
+  const autoRequest = (signalId, ticket) => fetch(`${base}/api/signals/${signalId}/auto-approve`, {
+    method: 'POST', headers: { 'x-auto-approval-token': ticket },
+  });
+  assert.equal((await toggleAuto(true)).status, 409);
   assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
   assert.equal((await fetch(`${base}/api/positions`)).status, 503);
+  assert.equal((await fetch(`${base}/api/orders/history`)).status, 503);
   assert.equal(messages.filter(message => message.path).length, 0);
   assert.ok((await (await fetch(`${base}/api/signals`)).json()).some(item => item.id === id));
   assert.deepEqual(await (await fetch(`${base}/api/telegram/status`)).json(), { enabled: true });
@@ -167,6 +192,13 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
   await waitForMessage(message => message.path === '/accounts/with-risk-status');
   assert.deepEqual(messages.filter(message => message.path).map(message => message.path), ['/accounts/with-risk-status']);
+  assert.equal((await fetch(`${base}/api/orders/history?offset=-1`)).status, 400);
+  assert.equal((await fetch(`${base}/api/orders/history?offset=9007199254740991`)).status, 400);
+  const historyResponse = await fetch(`${base}/api/orders/history?offset=20`);
+  assert.deepEqual(await historyResponse.json(), { data: [{ id: 'closed-id', status: 'executed' }], totalCount: 21 });
+  const historyCall = await waitForMessage(message => message.historyOffset === '20');
+  assert.equal(historyCall.historyLimit, '20');
+  assert.equal((await fetch(`${base}/api/orders/history?offset=40`)).status, 502);
   const calculation = await (await fetch(`${base}/api/signals/${id}/calculation`)).json();
   assert.equal(calculation.balance, '10000000000000');
   assert.equal(calculation.margin, '100000000000');
@@ -175,6 +207,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal(calculation.marketTicker, 'BTC/USDT');
   child.send('disable-execution');
   await waitForMessage(message => message.executionDisabled);
+  assert.equal((await toggleAuto(true)).status, 409);
   assert.equal((await fetch(`${base}/api/signals/${id}/approve`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(calculation),
   })).status, 403);
@@ -253,4 +286,72 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   child.send('finish-init');
   assert.equal((await starting).status, 409);
   assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
+
+  messages.length = 0;
+  child.send('reset-order');
+  await waitForMessage(message => message.orderReset);
+  assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
+  assert.deepEqual(await (await toggleAuto(true)).json(), { enabled: true, available: true });
+  const makeConfirmation = (user, entry) => {
+    const time = Date.now();
+    const result = botStore.create(user, {
+      direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp: time, entry, stop: '90',
+    }, time);
+    const confirmation = botStore.telegramConfirm(result.id, user, time, botStore.getAutoApprovalToken());
+    assert.ok(confirmation.token);
+    return { id: result.id, ticket: confirmation.token };
+  };
+  const realAccount = makeConfirmation(456, '102');
+  assert.equal((await autoRequest(id, realAccount.ticket)).status, 403);
+  child.send('real-account');
+  await waitForMessage(message => message.real);
+  assert.equal((await autoRequest(realAccount.id, realAccount.ticket)).status, 409);
+  assert.equal((await autoRequest(realAccount.id, realAccount.ticket)).status, 403);
+  assert.equal(botStore.getPending(realAccount.id).id, realAccount.id);
+  child.send('demo-account');
+  await waitForMessage(message => message.demo);
+  const simultaneous = makeConfirmation(789, '103');
+  const fresh = await (await fetch(`${base}/api/signals/${simultaneous.id}/calculation`)).json();
+  const countBefore = messages.filter(message => message.order).length;
+  const [automatic, manual] = await Promise.all([
+    autoRequest(simultaneous.id, simultaneous.ticket),
+    fetch(`${base}/api/signals/${simultaneous.id}/approve`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(fresh),
+    }),
+  ]);
+  assert.deepEqual([automatic.status, manual.status].sort(), [200, 409]);
+  assert.equal(messages.filter(message => message.order).length, countBefore + 1);
+  assert.equal((await autoRequest(simultaneous.id, simultaneous.ticket)).status, 403);
+
+  messages.length = 0;
+  child.send('fail-order');
+  await waitForMessage(message => message.orderFailure);
+  const uncertainAuto = makeConfirmation(123, '104');
+  assert.equal((await autoRequest(uncertainAuto.id, uncertainAuto.ticket)).status, 502);
+  assert.equal((await autoRequest(uncertainAuto.id, uncertainAuto.ticket)).status, 403);
+  assert.equal(botStore.list().find(item => item.id === uncertainAuto.id).status, 'execution_unknown');
+
+  messages.length = 0;
+  child.send('delay-init');
+  await waitForMessage(message => message.delayed);
+  const interrupted = makeConfirmation(123, '105');
+  const pendingAuto = autoRequest(interrupted.id, interrupted.ticket);
+  await waitForMessage(message => message.path === '/accounts/with-risk-status');
+  assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
+  child.send('finish-init');
+  assert.equal((await pendingAuto).status, 409);
+  assert.equal(botStore.getPending(interrupted.id).id, interrupted.id);
+  assert.deepEqual(await (await fetch(`${base}/api/auto-approval`)).json(), { enabled: false, available: false });
+  assert.equal((await autoRequest(interrupted.id, interrupted.ticket)).status, 403);
+  const fallbackTime = Date.now();
+  const fallbackId = botStore.create(456, {
+    direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp: fallbackTime, entry: '106', stop: '90',
+  }, fallbackTime).id;
+  assert.deepEqual(botStore.telegramConfirm(fallbackId, 456, fallbackTime), { accepted: true, token: null });
+  assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
+  assert.equal((await toggleAuto(true)).status, 200);
+  assert.equal((await autoRequest(fallbackId, interrupted.ticket)).status, 403);
+  assert.equal(botStore.getPending(fallbackId).id, fallbackId);
+  botStore.close();
+  botStore = null;
 });

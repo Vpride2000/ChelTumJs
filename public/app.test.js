@@ -35,6 +35,7 @@ test('work and Telegram checkboxes are in the header with accessible tooltips', 
   assert.ok(header);
   assert.match(header, /id="workEnabled"[^>]*aria-labelledby="workToggleTitle"[^>]*aria-describedby="workToggleDescription"/);
   assert.match(header, /id="telegramDisabled"[^>]*disabled[^>]*aria-labelledby="telegramToggleTitle"[^>]*aria-describedby="telegramToggleDescription"/);
+  assert.match(header, /id="autoApproval"[^>]*disabled[^>]*aria-labelledby="autoApprovalTitle"[^>]*aria-describedby="autoApprovalDescription"/);
   assert.match(header, /<span aria-hidden="true">Работа<\/span>/);
   assert.match(header, /<span aria-hidden="true">Откл\. бота<\/span>/);
   assert.match(header, /id="workToggleTitle">Начать работу/);
@@ -43,6 +44,42 @@ test('work and Telegram checkboxes are in the header with accessible tooltips', 
   assert.match(header, /id="telegramToggleDescription">Когда переключатель включён/);
   assert.equal((html.match(/id="workEnabled"/g) || []).length, 1);
   assert.equal((html.match(/id="telegramDisabled"/g) || []).length, 1);
+});
+
+test('auto approval checkbox reads server state and requires confirmation to enable', async () => {
+  const checkbox = { checked: false, disabled: true };
+  const toast = { textContent: '' };
+  const requests = [];
+  let confirmEnable = false;
+  let state = { enabled: false, available: true };
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'autoApproval' ? checkbox : toast; },
+    },
+    confirm: () => confirmEnable,
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method });
+      if (options.method === 'POST') state = { ...state, enabled: JSON.parse(options.body).enabled };
+      return { ok: true, json: async () => state };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  await context.loadAutoApproval();
+  assert.equal(checkbox.disabled, false);
+  checkbox.checked = true;
+  await context.setAutoApproval(checkbox);
+  assert.equal(checkbox.checked, false);
+  assert.equal(requests.length, 1);
+  confirmEnable = true;
+  checkbox.checked = true;
+  await context.setAutoApproval(checkbox);
+  assert.equal(checkbox.checked, true);
+  assert.match(toast.textContent, /включено/);
+  state = { enabled: false, available: false };
+  await context.loadAutoApproval();
+  assert.equal(checkbox.checked, false);
+  assert.equal(checkbox.disabled, true);
 });
 
 test('trading forms are hidden but retain their BTC/USD handlers', async () => {
@@ -294,10 +331,86 @@ test('orders show the correct amount units and fp9 trigger and limit prices', as
   assert.match(list.innerHTML, /Количество \(базовый актив\)<\/span>\s*<span class="value">0\.25/);
 });
 
+test('closed BTC orders render final statuses, amounts and paginated history', async () => {
+  const elements = {
+    closedOrdersList: { innerHTML: '' }, closedOrdersCount: { textContent: '' },
+    closedOrdersPrev: {}, closedOrdersNext: {}, toast: { textContent: '' },
+  };
+  const requests = [];
+  const closed = {
+    id: 'order-1', status: 'executed', type: 'take', direction: 'long',
+    amount: '500000000', indexPrice: '100000000000000', realizedPnl: '-12500000000',
+    createdAt: '2026-01-02T03:04:05Z',
+  };
+  const context = {
+    document: { addEventListener() {}, getElementById(id) { return elements[id]; } },
+    fetch: async (url) => {
+      requests.push(url);
+      const data = url.endsWith('offset=0') ? Array.from({ length: 20 }, () => closed)
+        : [{ ...closed, status: 'canceled_by_error', errorCode: '<invalid>', indexPrice: null, realizedPnl: null }];
+      return { ok: true, json: async () => ({ data, totalCount: 21 }) };
+    },
+  };
+  await loadApp(context);
+  assert.equal(await context.loadClosedOrders(), true);
+  assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
+  assert.match(elements.closedOrdersList.innerHTML, /Количество \(BTC\)<\/span><span class="value">0\.5/);
+  assert.match(elements.closedOrdersList.innerHTML, /100000/);
+  assert.match(elements.closedOrdersList.innerHTML, /-12\.5 USD/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /cancelOrder/);
+  assert.equal(elements.closedOrdersCount.textContent, '1–20 из 21');
+  assert.equal(elements.closedOrdersPrev.disabled, true);
+  assert.equal(elements.closedOrdersNext.disabled, false);
+
+  await context.changeClosedOrdersPage(1);
+  assert.equal(requests[1], '/api/orders/history?offset=20');
+  assert.equal(elements.closedOrdersCount.textContent, '21–21 из 21');
+  assert.match(elements.closedOrdersList.innerHTML, /Ошибка исполнения/);
+  assert.match(elements.closedOrdersList.innerHTML, /&lt;invalid&gt;/);
+  assert.equal(elements.closedOrdersPrev.disabled, false);
+  assert.equal(elements.closedOrdersNext.disabled, true);
+
+  context.fetch = async () => ({ ok: false, status: 503, json: async () => ({ message: 'История недоступна' }) });
+  assert.equal(await context.loadClosedOrders(), false);
+  assert.match(elements.closedOrdersList.innerHTML, /Не удалось загрузить/);
+  assert.match(elements.toast.textContent, /История недоступна/);
+  assert.equal(elements.closedOrdersNext.disabled, true);
+  runInNewContext('workEnabled = false', context);
+  assert.equal(await context.loadClosedOrders(), false);
+});
+
+test('history from an old work session cannot overwrite a restarted session', async () => {
+  const elements = {
+    closedOrdersList: { innerHTML: '' }, closedOrdersCount: { textContent: '' },
+    closedOrdersPrev: {}, closedOrdersNext: {}, toast: { textContent: '' },
+  };
+  let release;
+  let calls = 0;
+  const context = {
+    document: { addEventListener() {}, getElementById(id) { return elements[id]; } },
+    fetch: async () => {
+      calls++;
+      if (calls === 1) {
+        await new Promise(resolve => { release = resolve; });
+        return { ok: true, json: async () => ({ data: [{ id: 'old', status: 'executed' }], totalCount: 1 }) };
+      }
+      return { ok: true, json: async () => ({ data: [{ id: 'new', status: 'executed' }], totalCount: 1 }) };
+    },
+  };
+  await loadApp(context);
+  const old = context.loadClosedOrders();
+  runInNewContext('workEnabled = false; workGeneration++; workEnabled = true; workGeneration++;', context);
+  assert.equal(await context.loadClosedOrders(), true);
+  release();
+  assert.equal(await old, false);
+  assert.match(elements.closedOrdersList.innerHTML, /ID: new/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID: old/);
+});
+
 test('refresh displays positions and orders before requesting account markets', async () => {
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText',
+    'connectionStatus', 'statusText', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const button = {};
   const requests = [];
@@ -306,6 +419,7 @@ test('refresh displays positions and orders before requesting account markets', 
     '/api/positions': [{ market: 'market-id', size: '1000000000', notional: '1000000000', direction: 'long' }],
     '/api/orders': [],
     '/api/markets': [{ id: 'market-id', config: { ticker: 'BTC/USD', quoteAsset: 'USD' }, state: { indexPrice: '2000000000' } }],
+    '/api/orders/history?offset=0': { data: [], totalCount: 0 },
   };
   const context = {
     document: {
@@ -321,7 +435,7 @@ test('refresh displays positions and orders before requesting account markets', 
   };
   await loadApp(context);
   await context.refreshData();
-  assert.deepEqual(requests, ['/api/account-summary', '/api/positions', '/api/orders', '/api/markets']);
+  assert.deepEqual(requests, ['/api/account-summary', '/api/positions', '/api/orders', '/api/markets', '/api/orders/history?offset=0']);
   assert.match(elements.positionsList.innerHTML, /BTC\/USD/);
   assert.match(elements.positionsList.innerHTML, /2\.00 USD/);
   assert.equal(button.disabled, false);
@@ -347,11 +461,12 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   const button = {};
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText', 'workControls',
+    'connectionStatus', 'statusText', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const checkbox = { checked: false, addEventListener() {} };
   elements.workEnabled = checkbox;
   elements.telegramDisabled = { checked: false, disabled: true, addEventListener() {} };
+  elements.autoApproval = { checked: false, disabled: true, addEventListener() {} };
   const context = {
     document: {
       addEventListener(event, callback) { if (event === 'DOMContentLoaded') onReady = callback; },
@@ -365,11 +480,12 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
       if (url === '/api/account-summary') {
         await new Promise(resolve => { release = resolve; });
       }
-      return { ok: true, json: async () => url === '/api/account-summary' ? {} : [] };
+      return { ok: true, json: async () => url === '/api/account-summary' ? {}
+        : url.startsWith('/api/orders/history') ? { data: [], totalCount: 0 } : [] };
     },
   };
   await loadApp(context, { enabled: false });
-  runInNewContext('loadTelegramStatus = () => {}; loadSignals = () => {};', context);
+  runInNewContext('loadTelegramStatus = () => {}; loadSignals = () => {}; loadAutoApproval = () => {};', context);
   onReady();
   assert.deepEqual(timers.map(timer => timer.delay), [30000]);
   await timers[0].callback();
@@ -382,7 +498,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
   release();
   await activation;
-  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders']);
+  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders', '/api/orders/history?offset=0']);
   assert.equal(elements.statusText.textContent, 'Connected ✓');
   assert.equal(button.disabled, false);
   checkbox.checked = false;
@@ -415,6 +531,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
     },
   };
   await loadApp(context);
+  runInNewContext('loadAutoApproval = () => {}', context);
   const refresh = context.refreshData();
   const checkbox = { checked: false };
   await context.setWorkEnabled(checkbox);
@@ -462,7 +579,7 @@ test('read refresh waits for Retry-After after a 429', async () => {
   const button = {};
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText',
+    'connectionStatus', 'statusText', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   class Clock extends Date {
     static now() { return now; }
@@ -483,7 +600,8 @@ test('read refresh waits for Retry-After after a 429', async () => {
           json: async () => ({ message: 'Rate limit exceeded' }),
         };
       }
-      return { ok: true, json: async () => url === '/api/account-summary' ? {} : [] };
+      return { ok: true, json: async () => url === '/api/account-summary' ? {}
+        : url.startsWith('/api/orders/history') ? { data: [], totalCount: 0 } : [] };
     },
   };
   await loadApp(context);
@@ -498,7 +616,7 @@ test('read refresh waits for Retry-After after a 429', async () => {
   assert.equal(requests.length, 1);
   now += 1000;
   await context.refreshData({ automatic: true });
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
   assert.equal(elements.statusText.textContent, 'Connected ✓');
 });
 

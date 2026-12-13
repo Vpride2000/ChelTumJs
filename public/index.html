@@ -31,6 +31,14 @@
                             <span id="telegramToggleDescription">Когда переключатель включён, бот пропускает сообщения и нажатия кнопок; они не ставятся в очередь. Настройка действует для запущенного процесса бота.</span>
                         </span>
                     </label>
+                    <label class="header-toggle">
+                        <input type="checkbox" id="autoApproval" autocomplete="off" disabled aria-labelledby="autoApprovalTitle" aria-describedby="autoApprovalDescription">
+                        <span aria-hidden="true">Автоодобрение</span>
+                        <span class="header-tooltip" role="tooltip">
+                            <strong id="autoApprovalTitle">Автоодобрение заявок</strong>
+                            <span id="autoApprovalDescription">Подтверждённые в Telegram заявки всех пользователей сразу отправляются на демо-счёт без одобрения на сайте. Требуется включённая работа и разрешение демо-исполнения. При остановке работы или перезапуске сервера режим выключается.</span>
+                        </span>
+                    </label>
                 </div>
             </div>
         </header>
@@ -202,6 +210,19 @@
                 <h2>Активные ордеры</h2>
                 <div id="ordersList" class="orders-list">
                     <p class="empty-state">Нет активных ордеров</p>
+                </div>
+            </section>
+
+            <section class="card">
+                <h2>Закрытые ордера — BTC</h2>
+                <p>Исполненные и отменённые ордера текущей фазы счёта, начиная с последних.</p>
+                <div id="closedOrdersList" class="orders-list" aria-live="polite">
+                    <p class="empty-state">Включите работу для загрузки истории.</p>
+                </div>
+                <div class="history-pagination">
+                    <button class="btn btn-primary" type="button" id="closedOrdersPrev" onclick="changeClosedOrdersPage(-1)" disabled>Назад</button>
+                    <span id="closedOrdersCount"></span>
+                    <button class="btn btn-primary" type="button" id="closedOrdersNext" onclick="changeClosedOrdersPage(1)" disabled>Далее</button>
                 </div>
             </section>
 

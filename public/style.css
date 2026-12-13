@@ -266,6 +266,14 @@ body {
     margin: 0;
 }
 
+.history-pagination {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 16px;
+}
+
 .signal-settings summary {
     display: flex;
     align-items: center;

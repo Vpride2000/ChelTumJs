@@ -2,13 +2,18 @@ let readCooldownUntil = 0;
 let refreshInProgress = false;
 let workEnabled = false;
 let workGeneration = 0;
+let autoApprovalGeneration = 0;
+let autoApprovalUpdating = false;
 let signalItems = [];
+let closedOrdersOffset = 0;
+let closedOrdersTotal = 0;
+let closedOrdersLoadingGeneration = null;
 const signalCalculations = new Map();
 
 // API utility
 const api = {
   async request(method, endpoint, body = null) {
-    const localControlRequest = endpoint === '/signals' || endpoint === '/telegram/status' ||
+    const localControlRequest = endpoint === '/signals' || endpoint === '/telegram/status' || endpoint === '/auto-approval' ||
       /^\/signals\/[0-9a-f]{24}(?:\/reject)?$/.test(endpoint);
     if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localControlRequest) {
       const error = new Error('Работа остановлена. Включите «Начать работу».');
@@ -258,6 +263,42 @@ async function setTelegramDisabled(checkbox) {
   }
 }
 
+async function loadAutoApproval() {
+  if (autoApprovalUpdating) return;
+  const checkbox = document.getElementById('autoApproval');
+  const generation = ++autoApprovalGeneration;
+  try {
+    const { enabled, available } = await api.get('/auto-approval');
+    if (generation !== autoApprovalGeneration) return;
+    checkbox.checked = enabled;
+    checkbox.disabled = !available && !enabled;
+  } catch (error) {
+    if (generation === autoApprovalGeneration) checkbox.disabled = true;
+  }
+}
+
+async function setAutoApproval(checkbox) {
+  const enabled = checkbox.checked;
+  if (enabled && !confirm('Подтверждённые в Telegram заявки всех пользователей будут сразу отправляться на демо-счёт без проверки на сайте. Включить автоодобрение?')) {
+    checkbox.checked = false;
+    return;
+  }
+  ++autoApprovalGeneration;
+  autoApprovalUpdating = true;
+  checkbox.disabled = true;
+  try {
+    const state = await api.post('/auto-approval', { enabled });
+    checkbox.checked = state.enabled;
+    checkbox.disabled = !state.available && !state.enabled;
+    showToast(state.enabled ? 'Автоодобрение включено для всех пользователей бота.' : 'Автоодобрение выключено.');
+  } catch (error) {
+    // Error shown in api.request.
+  } finally {
+    autoApprovalUpdating = false;
+    await loadAutoApproval();
+  }
+}
+
 // Refresh all data
 async function refreshData({ automatic = false } = {}) {
   if (!workEnabled) {
@@ -302,7 +343,8 @@ async function refreshData({ automatic = false } = {}) {
     document.getElementById('connectionStatus').classList.remove('error');
     document.getElementById('statusText').textContent = 'Connected ✓';
     
-    showToast('Data refreshed successfully ✓', 'success');
+    const historyLoaded = await loadClosedOrders();
+    if (generation === workGeneration && historyLoaded) showToast('Data refreshed successfully ✓', 'success');
   } catch (error) {
     if (generation === workGeneration) {
       document.getElementById('connectionStatus').classList.add('error');
@@ -326,6 +368,7 @@ async function setWorkEnabled(checkbox) {
       controls.disabled = false;
       renderSignals();
       checkbox.disabled = false;
+      await loadAutoApproval();
       await refreshData({ automatic: true });
     } catch (error) {
       checkbox.checked = false;
@@ -337,6 +380,8 @@ async function setWorkEnabled(checkbox) {
     }
   } else {
     workEnabled = false;
+    closedOrdersOffset = 0;
+    closedOrdersTotal = 0;
     signalCalculations.clear();
     renderSignals();
     controls.disabled = true;
@@ -344,6 +389,7 @@ async function setWorkEnabled(checkbox) {
     document.getElementById('statusText').textContent = 'Остановлено';
     try {
       await api.post('/work/stop');
+      await loadAutoApproval();
     } catch (error) {
       document.getElementById('statusText').textContent = 'Не удалось остановить сервер';
     } finally {
@@ -462,6 +508,14 @@ function updatePositions(positions, markets = []) {
 }
 
 // Update orders section
+function orderAmount(order) {
+  const closingOrder = ['stop', 'take', 'trailing_stop'].includes(order.type);
+  return {
+    baseAmount: closingOrder || order.sizeMode === 'base',
+    amount: parseFp9(!closingOrder && order.sizeMode === 'base' ? order.baseSize : order.amount),
+  };
+}
+
 function updateOrders(orders, markets = []) {
   const list = document.getElementById('ordersList');
   
@@ -473,9 +527,7 @@ function updateOrders(orders, markets = []) {
   list.innerHTML = orders.map(order => {
     const market = markets.find(item => item.id === order.market);
     const ticker = market?.config?.ticker || order.market || '-';
-    const closingOrder = ['stop', 'take', 'trailing_stop'].includes(order.type);
-    const baseAmount = closingOrder || order.sizeMode === 'base';
-    const amount = parseFp9(!closingOrder && order.sizeMode === 'base' ? order.baseSize : order.amount);
+    const { baseAmount, amount } = orderAmount(order);
     const triggerPrice = parseFp9(order.triggerPrice);
     const limitPrice = parseFp9(order.limitPrice);
     return `
@@ -510,6 +562,90 @@ function updateOrders(orders, markets = []) {
     </div>
   `;
   }).join('');
+}
+
+function renderClosedOrders(orders) {
+  const list = document.getElementById('closedOrdersList');
+  if (!orders.length) {
+    list.innerHTML = '<p class="empty-state">На этой странице закрытых ордеров нет.</p>';
+    return;
+  }
+  const statuses = {
+    executed: 'Исполнен', canceled: 'Отменён', canceled_by_position: 'Отменён при закрытии позиции',
+    canceled_by_error: 'Ошибка исполнения', canceled_by_update: 'Заменён',
+  };
+  list.innerHTML = orders.map(order => {
+    const { baseAmount, amount } = orderAmount(order);
+    const date = typeof order.createdAt === 'string' ? new Date(order.createdAt) : null;
+    const created = date && !Number.isNaN(date.getTime()) ? date.toLocaleString('ru-RU') : '-';
+    const price = fp9Decimal(parseFp9(order.indexPrice));
+    const pnl = fp9Decimal(parseFp9(order.realizedPnl));
+    const status = Object.hasOwn(statuses, order.status) ? statuses[order.status] : order.status;
+    return `
+      <div class="order-item">
+        <div class="order-header">
+          <div><strong>BTC</strong> <span>${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}</span></div>
+        </div>
+        <div class="order-details">
+          <div class="position-detail"><span class="label">Статус</span><span class="value">${escapeHtml(status || '-')}</span></div>
+          <div class="position-detail"><span class="label">Создан</span><span class="value">${escapeHtml(created)}</span></div>
+          <div class="position-detail"><span class="label">${baseAmount ? 'Количество (BTC)' : 'Сумма (валюта котировки)'}</span><span class="value">${fp9Decimal(amount) ?? '-'}</span></div>
+          <div class="position-detail"><span class="label">Индексная цена при исполнении</span><span class="value">${price ?? '-'}</span></div>
+          <div class="position-detail"><span class="label">Реализованный PnL</span><span class="value">${pnl === null ? '-' : `${pnl} USD`}</span></div>
+        </div>
+        ${order.errorCode ? `<div>Ошибка: ${escapeHtml(order.errorCode)}</div>` : ''}
+        ${order.reason ? `<div>Причина отмены: ${escapeHtml(order.reason)}</div>` : ''}
+        <div>ID: ${escapeHtml(order.id || '-')}</div>
+      </div>`;
+  }).join('');
+}
+
+async function loadClosedOrders(offset = closedOrdersOffset) {
+  if (!workEnabled || closedOrdersLoadingGeneration === workGeneration) return false;
+  if (Date.now() < readCooldownUntil) {
+    const seconds = Math.ceil((readCooldownUntil - Date.now()) / 1000);
+    showToast(`Лимит API исчерпан. Повторите через ${seconds} сек.`, 'error');
+    return false;
+  }
+  const generation = workGeneration;
+  const previous = document.getElementById('closedOrdersPrev');
+  const next = document.getElementById('closedOrdersNext');
+  const count = document.getElementById('closedOrdersCount');
+  closedOrdersLoadingGeneration = generation;
+  previous.disabled = true;
+  next.disabled = true;
+  let loaded = false;
+  try {
+    const history = await api.get(`/orders/history?offset=${offset}`);
+    if (generation !== workGeneration) return false;
+    closedOrdersOffset = offset;
+    closedOrdersTotal = history.totalCount;
+    renderClosedOrders(history.data);
+    count.textContent = history.data.length
+      ? `${offset + 1}–${offset + history.data.length} из ${history.totalCount}`
+      : `Всего: ${history.totalCount}`;
+    loaded = true;
+    return true;
+  } catch (error) {
+    if (generation === workGeneration) {
+      document.getElementById('closedOrdersList').innerHTML = '<p class="empty-state">Не удалось загрузить историю ордеров.</p>';
+      count.textContent = '';
+    }
+    return false;
+  } finally {
+    if (closedOrdersLoadingGeneration === generation) closedOrdersLoadingGeneration = null;
+    if (generation === workGeneration && loaded) {
+      previous.disabled = closedOrdersOffset === 0;
+      next.disabled = closedOrdersOffset + 20 >= closedOrdersTotal;
+    }
+  }
+}
+
+function changeClosedOrdersPage(direction) {
+  const offset = closedOrdersOffset + direction * 20;
+  if ((direction === -1 || direction === 1) && offset >= 0 && offset < closedOrdersTotal) {
+    return loadClosedOrders(offset);
+  }
 }
 
 // Open position
@@ -661,8 +797,12 @@ document.addEventListener('DOMContentLoaded', () => {
   checkbox.addEventListener('change', () => setWorkEnabled(checkbox));
   const telegramCheckbox = document.getElementById('telegramDisabled');
   telegramCheckbox.addEventListener('change', () => setTelegramDisabled(telegramCheckbox));
+  const autoCheckbox = document.getElementById('autoApproval');
+  autoCheckbox.addEventListener('change', () => setAutoApproval(autoCheckbox));
   loadTelegramStatus();
+  loadAutoApproval();
   loadSignals();
+  loadAutoApproval();
   
   // Auto-refresh positions every 30 seconds
   setInterval(() => {
