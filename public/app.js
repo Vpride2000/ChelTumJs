@@ -8,9 +8,9 @@ const signalCalculations = new Map();
 // API utility
 const api = {
   async request(method, endpoint, body = null) {
-    const localSignalRequest = endpoint === '/signals' ||
-      /^\/signals\/[0-9a-f]{24}\/reject$/.test(endpoint);
-    if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localSignalRequest) {
+    const localControlRequest = endpoint === '/signals' || endpoint === '/telegram/status' ||
+      /^\/signals\/[0-9a-f]{24}(?:\/reject)?$/.test(endpoint);
+    if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localControlRequest) {
       const error = new Error('Работа остановлена. Включите «Начать работу».');
       showToast(error.message, 'error');
       throw error;
@@ -127,30 +127,40 @@ function renderSignals() {
     list.innerHTML = '<p class="empty-state">Заявок пока нет</p>';
     return;
   }
+  const expandedIds = new Set();
+  if (typeof list.querySelectorAll === 'function') {
+    for (const item of list.querySelectorAll('details[open]')) {
+      expandedIds.add(item.dataset.signalId);
+    }
+  }
   const labels = { pending: 'Ожидает одобрения', approved: 'Одобрена без ордера', rejected: 'Отклонена', expired: 'Срок истёк' };
   list.innerHTML = signalItems.map(item => {
     const validId = typeof item.id === 'string' && /^[0-9a-f]{24}$/.test(item.id);
     const calculation = item.status === 'approved' ? item : signalCalculations.get(item.id);
     const amount = value => fp9Decimal(parseFp9(value)) ?? '—';
-    return `<article class="signal-request">
-      <h3>${escapeHtml(item.direction)} BTC/USD</h3>
-      <p>Статус: ${escapeHtml(labels[item.status] || item.status)}</p>
+    return `<details class="signal-request" data-signal-id="${validId ? item.id : ''}" ${expandedIds.has(item.id) ? 'open' : ''}>
+      <summary>
+        <h3>${escapeHtml(item.direction)} BTC/USD</h3>
+        <span class="signal-request-status">${escapeHtml(labels[item.status] || item.status)}</span>
+      </summary>
+      <div class="signal-request-content">
       <p>Источник: ${escapeHtml(item.symbol)}, таймфрейм: ${escapeHtml(item.timeframe)}</p>
       <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
-      <p>Плечо: 5×; маржа: 1% баланса. Рыночная цена BTC/USD может отличаться от ТВХ BTCUSDT.</p>
+      <p>Плечо: 5×; маржа: 1% баланса.</p>
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
       баланс: ${amount(calculation?.balance)}; маржа: ${amount(calculation?.margin)};
       номинал (оценка): ${amount(calculation?.notional)}</p>
       ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
-      <p>Номинал указан приблизительно, без комиссий и проскальзывания. SL не гарантирует ограничение убытка.</p>
       ${item.status === 'pending' && validId ? `
         <button class="btn btn-primary" type="button" onclick="calculateSignal('${item.id}')" ${workEnabled ? '' : 'disabled'}>Рассчитать</button>
         <button class="btn btn-success" type="button" onclick="approveSignal('${item.id}')" ${workEnabled && calculation ? '' : 'disabled'}>Одобрить без ордера</button>
         <button class="btn btn-danger" type="button" onclick="rejectSignal('${item.id}')">Отклонить</button>
       ` : ''}
-    </article>`;
+      ${validId ? `<button class="btn btn-danger" type="button" onclick="deleteSignal('${item.id}')">Удалить</button>` : ''}
+      </div>
+    </details>`;
   }).join('');
 }
 
@@ -198,6 +208,43 @@ async function rejectSignal(id) {
     showToast('Заявка отклонена.');
   } catch (error) {
     // Error shown in api.request.
+  }
+}
+
+async function deleteSignal(id) {
+  if (!confirm('Удалить заявку из истории? Это действие нельзя отменить.')) return;
+  try {
+    await api.delete(`/signals/${id}`);
+    signalCalculations.delete(id);
+    signalItems = signalItems.filter(item => item.id !== id);
+    renderSignals();
+    showToast('Заявка удалена.');
+  } catch (error) {
+    // Error shown in api.request.
+  }
+}
+
+async function loadTelegramStatus() {
+  const checkbox = document.getElementById('telegramDisabled');
+  try {
+    const { enabled } = await api.get('/telegram/status');
+    checkbox.checked = !enabled;
+    checkbox.disabled = false;
+  } catch (error) {
+    checkbox.disabled = true;
+  }
+}
+
+async function setTelegramDisabled(checkbox) {
+  const disabled = checkbox.checked;
+  checkbox.disabled = true;
+  try {
+    const { enabled } = await api.post('/telegram/status', { enabled: !disabled });
+    checkbox.checked = !enabled;
+  } catch (error) {
+    checkbox.checked = !disabled;
+  } finally {
+    checkbox.disabled = false;
   }
 }
 
@@ -602,6 +649,9 @@ document.addEventListener('DOMContentLoaded', () => {
   const checkbox = document.getElementById('workEnabled');
   checkbox.checked = false;
   checkbox.addEventListener('change', () => setWorkEnabled(checkbox));
+  const telegramCheckbox = document.getElementById('telegramDisabled');
+  telegramCheckbox.addEventListener('change', () => setTelegramDisabled(telegramCheckbox));
+  loadTelegramStatus();
   loadSignals();
   
   // Auto-refresh positions every 30 seconds

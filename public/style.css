@@ -107,6 +107,62 @@ body {
     line-height: 1.6;
 }
 
+.signal-request summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.signal-request summary::-webkit-details-marker {
+    display: none;
+}
+
+.signal-request summary::after {
+    content: "+";
+    color: var(--primary-color);
+    font-size: 20px;
+}
+
+.signal-request[open] summary::after {
+    content: "−";
+}
+
+.signal-request summary h3 {
+    margin: 0;
+    font-size: 16px;
+}
+
+.signal-request-status {
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-size: 13px;
+}
+
+.signal-request-content {
+    padding-top: 12px;
+}
+
+.signal-request-content .btn {
+    margin: 8px 8px 0 0;
+}
+
+.toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    font-weight: 600;
+}
+
+.toggle-label input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--primary-color);
+}
+
 /* Cards */
 .card {
     background: rgba(26, 26, 46, 0.8);

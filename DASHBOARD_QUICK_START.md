@@ -65,6 +65,7 @@ Confirm a valid signal in the bot, then open **Заявки из Telegram**. Ena
 1% margin, 5× leverage, estimated notional, signal prices and BTC/USD index.
 Approving or rejecting records a decision only; no order is submitted.
 The dashboard currently has no authentication; anyone with access can decide.
+Requests can be collapsed individually and permanently deleted from site history.
 
 ### Account Summary (Top)
 - **Баланс** - Your account balance

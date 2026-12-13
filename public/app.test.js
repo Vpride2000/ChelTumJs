@@ -13,6 +13,8 @@ test('trading forms use BTC/USD without asking for a ticker', async () => {
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
   assert.match(html, /Открыть позицию — BTC\/USD/);
   assert.match(html, /Создать ордер — BTC\/USD/);
+  assert.match(html, /id="telegramDisabled"/);
+  assert.match(html, /Отключить чат-бот/);
 
   const elements = {
     side: { value: 'long' }, quantity: { value: '2' }, leverage: { value: '1' },
@@ -40,6 +42,80 @@ test('trading forms use BTC/USD without asking for a ticker', async () => {
   assert.equal(requests.length, 2);
   assert.equal(requests[0].payload.ticker, 'BTC/USD');
   assert.equal(requests[1].payload.ticker, 'BTC/USD');
+});
+
+test('Telegram disable checkbox reads and saves bot status while trading is stopped', async () => {
+  const checkbox = { checked: false, disabled: true };
+  const requests = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'telegramDisabled' ? checkbox : { classList: { remove() {} } }; },
+    },
+    setTimeout() {},
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method, body: options.body });
+      if (options.method === 'GET') return { ok: true, json: async () => ({ enabled: true }) };
+      return { ok: true, json: async () => ({ enabled: JSON.parse(options.body).enabled }) };
+    },
+  };
+  await loadApp(context, { enabled: false });
+
+  await context.loadTelegramStatus();
+  assert.equal(checkbox.checked, false);
+  assert.equal(checkbox.disabled, false);
+  checkbox.checked = true;
+  await context.setTelegramDisabled(checkbox);
+  assert.equal(JSON.parse(requests[1].body).enabled, false);
+  assert.equal(checkbox.checked, true);
+  checkbox.checked = false;
+  await context.setTelegramDisabled(checkbox);
+  assert.equal(JSON.parse(requests[2].body).enabled, true);
+  assert.equal(checkbox.checked, false);
+});
+
+test('Telegram requests can be collapsed and deleted from site history', async () => {
+  const id = '0123456789abcdef01234567';
+  const list = {
+    innerHTML: '',
+    expanded: false,
+    querySelectorAll() {
+      return this.expanded ? [{ dataset: { signalId: id } }] : [];
+    },
+  };
+  const toast = { textContent: '', className: '', classList: { remove() {} } };
+  const requests = [];
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(name) { return name === 'signalsList' ? list : toast; },
+    },
+    confirm: () => true,
+    setTimeout() {},
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method });
+      if (options.method === 'DELETE') return { ok: true, json: async () => ({ deleted: true }) };
+      return { ok: true, json: async () => [{
+        id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
+        expiresAt: 1700086400000, entry: '100000', stop: '90000', status: 'pending',
+      }] };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  await context.loadSignals();
+  assert.match(list.innerHTML, /<details class="signal-request"/);
+  assert.match(list.innerHTML, /onclick="deleteSignal\('0123456789abcdef01234567'\)">Удалить/);
+  assert.doesNotMatch(list.innerHTML, /data-signal-id="0123456789abcdef01234567" open/);
+
+  list.expanded = true;
+  await context.loadSignals();
+  assert.match(list.innerHTML, /data-signal-id="0123456789abcdef01234567" open/);
+
+  await context.deleteSignal(id);
+  assert.deepEqual(requests.map(request => request.method), ['GET', 'GET', 'DELETE']);
+  assert.equal(requests[2].url, `/api/signals/${id}`);
+  assert.match(list.innerHTML, /Заявок пока нет/);
+  assert.equal(toast.textContent, 'Заявка удалена.');
 });
 
 test('Telegram request shows details, requires a fresh calculation and records approval without an order', async () => {
@@ -238,6 +314,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const checkbox = { checked: false, addEventListener() {} };
   elements.workEnabled = checkbox;
+  elements.telegramDisabled = { checked: false, disabled: true, addEventListener() {} };
   const context = {
     document: {
       addEventListener(event, callback) { if (event === 'DOMContentLoaded') onReady = callback; },
@@ -255,6 +332,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
     },
   };
   await loadApp(context, { enabled: false });
+  runInNewContext('loadTelegramStatus = () => {}; loadSignals = () => {};', context);
   onReady();
   assert.deepEqual(timers.map(timer => timer.delay), [30000]);
   await timers[0].callback();

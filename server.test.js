@@ -112,6 +112,23 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/positions`)).status, 503);
   assert.equal(messages.filter(message => message.path).length, 0);
   assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].id, id);
+  assert.deepEqual(await (await fetch(`${base}/api/telegram/status`)).json(), { enabled: true });
+  assert.equal((await fetch(`${base}/api/telegram/status`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: 'false' }),
+  })).status, 400);
+  assert.deepEqual(await (await fetch(`${base}/api/telegram/status`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: false }),
+  })).json(), { enabled: false });
+  assert.deepEqual(await (await fetch(`${base}/api/telegram/status`)).json(), { enabled: false });
+  assert.deepEqual(await (await fetch(`${base}/api/telegram/status`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ enabled: true }),
+  })).json(), { enabled: true });
   assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 503);
 
   assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
@@ -148,6 +165,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.deepEqual(await approved.json(), { status: 'approved', orderCreated: false });
   assert.equal((await approval()).status, 409);
   assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].balance, updated.balance);
+  assert.deepEqual(await (await fetch(`${base}/api/signals/${id}`, { method: 'DELETE' })).json(), { deleted: true });
+  assert.equal((await fetch(`${base}/api/signals/${id}`, { method: 'DELETE' })).status, 409);
+  assert.deepEqual(await (await fetch(`${base}/api/signals`)).json(), []);
   assert.equal((await fetch(`${base}/api/positions`)).status, 200);
 
   const positionPath = '/positions/00000000-0000-4000-8000-000000000002';

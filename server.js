@@ -105,6 +105,24 @@ app.get('/api/signals', (req, res) => {
   res.json(signals.list());
 });
 
+app.delete('/api/signals/:id', (req, res) => {
+  if (!signals.deleteVisible(req.params.id)) {
+    return res.status(409).json({ message: 'Заявка недоступна или уже удалена.' });
+  }
+  res.json({ deleted: true });
+});
+
+app.get('/api/telegram/status', (req, res) => {
+  res.json({ enabled: signals.isTelegramEnabled() });
+});
+
+app.post('/api/telegram/status', (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') {
+    return res.status(400).json({ message: 'Укажите enabled со значением true или false.' });
+  }
+  res.json({ enabled: signals.setTelegramEnabled(req.body.enabled) });
+});
+
 async function signalCalculation(activeManager) {
   const accounts = await activeManager.client.getAccountsWithRiskStatus();
   const eligible = Array.isArray(accounts)

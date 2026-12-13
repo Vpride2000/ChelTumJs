@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UPSACEL Trading Dashboard</title>
+    <title>Челябинкс-Тюмень Trading Dashboard</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
         <!-- Header -->
         <header class="header">
             <div class="header-content">
-                <h1>📈 UPSACEL Trading Dashboard</h1>
+                <h1>📈 Челябинкс-Тюмень Trading Dashboard</h1>
                 <div class="header-info">
                     <span class="status error" id="connectionStatus">●</span>
                     <span id="statusText">Остановлено</span>
@@ -120,6 +120,14 @@
                     Начать работу
                 </label>
                 <p>Пока работа остановлена, запросы к UPSACEL не отправляются, а показанные данные не обновляются.</p>
+            </section>
+
+            <section class="card">
+                <label class="toggle-label" for="telegramDisabled">
+                    <input type="checkbox" id="telegramDisabled" autocomplete="off" disabled>
+                    Отключить чат-бот
+                </label>
+                <p>Когда переключатель включён, бот пропускает сообщения и нажатия кнопок; они не ставятся в очередь. Настройка действует для запущенного процесса бота.</p>
             </section>
 
             <section class="card">
