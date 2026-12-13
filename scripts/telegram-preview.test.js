@@ -50,7 +50,7 @@ test('bot processes a Telegram signal before closing its database', async (t) =>
       t.after(() => clearTimeout(timeout));
     }),
   ]);
-  assert.match(message.message, /Заявка: LONG BTC\/USD/);
+  assert.match(message.message, /Заявка: LONG \(BTCUSDT\)/);
   const codeResult = await new Promise(resolve => {
     if (child.exitCode !== null) resolve(child.exitCode);
     else child.once('exit', resolve);

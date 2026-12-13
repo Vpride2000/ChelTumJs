@@ -63,6 +63,55 @@ body {
     align-items: center;
     gap: 10px;
     font-size: 14px;
+    position: relative;
+}
+
+.header-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 36px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.header-toggle input {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--primary-color);
+}
+
+.header-tooltip {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 1;
+    width: min(300px, calc(100vw - 40px));
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--surface-color);
+    box-shadow: var(--shadow);
+    color: var(--text-primary);
+    text-align: left;
+    line-height: 1.5;
+    cursor: default;
+    white-space: normal;
+}
+
+.header-tooltip strong,
+.header-tooltip span {
+    display: block;
+}
+
+.header-tooltip strong {
+    margin-bottom: 6px;
+}
+
+.header-toggle:hover .header-tooltip,
+.header-toggle:focus-within .header-tooltip {
+    display: block;
 }
 
 .status {
@@ -147,20 +196,6 @@ body {
 
 .signal-request-content .btn {
     margin: 8px 8px 0 0;
-}
-
-.toggle-label {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 12px;
-    font-weight: 600;
-}
-
-.toggle-label input {
-    width: 18px;
-    height: 18px;
-    accent-color: var(--primary-color);
 }
 
 /* Cards */
@@ -632,6 +667,12 @@ body {
 
     .header-content h1 {
         font-size: 20px;
+    }
+
+    .header-info {
+        width: 100%;
+        justify-content: center;
+        flex-wrap: wrap;
     }
 
     .card {

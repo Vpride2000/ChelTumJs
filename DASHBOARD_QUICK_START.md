@@ -62,9 +62,13 @@ You should see the trading dashboard with:
 ### Telegram requests
 Confirm a valid signal in the bot, then open **Заявки из Telegram**. Enable
 **Начать работу** and choose **Рассчитать** to review the current balance,
-1% margin, 5× leverage, estimated notional, signal prices and BTC/USD index.
-Approving or rejecting records a decision only; no order is submitted.
-The dashboard currently has no authentication; anyone with access can decide.
+1% reserve, 5× leverage, estimated notional, signal prices and BTC/USD index.
+The reserve includes fees and other expenses, so actual margin may be lower.
+Confirming a calculated request sends a market order with stop-loss to the
+single eligible demo account when `SIGNAL_DEMO_EXECUTION_ENABLED=true` is set
+on the server. Execution is disabled by default. Slippage is not limited. The dashboard has no
+authentication; anyone with access can submit orders. Other trading endpoints
+are not restricted to demo accounts; do not use a key with live-account access.
 Requests can be collapsed individually and permanently deleted from site history.
 
 ### Account Summary (Top)
@@ -82,28 +86,15 @@ Requests can be collapsed individually and permanently deleted from site history
   - **✕ Закрыть** - Close position immediately
 - **Закрыть все** - Close all positions at once (⚠️ irreversible)
 
-### Open Position Form
-Quick way to open a new position:
-The dashboard uses BTC/USD; there is no ticker selection.
-1. Choose **Направление** (Long or Short)
-2. Enter **Количество** (position size)
-3. Set **Плечо** (leverage, default 1)
-4. Click **Открыть позицию**
-
-The current submission forms are not compatible with the server endpoints and
-cannot open positions or create orders until that integration is fixed.
+### Hidden submission forms
+The open-position and create-order forms are hidden, but their code and server
+endpoints remain. Hiding them does not restrict API access. The forms are not
+compatible with the server endpoints until that integration is fixed.
 
 ### Active Orders
 - Lists all pending orders
 - Shows type (Market, Limit, Stop, etc.)
 - Quick cancel button for each order
-
-### Create Order Form
-Advanced order creation:
-1. Select **Тип ордера** (Market, Limit, Stop, Stop Market)
-2. Set parameters (side, quantity); the ticker is BTC/USD
-3. For Limit/Stop orders, enter **Цена**
-4. Click **Создать ордер**
 
 ### Markets Information
 - Shows available trading pairs
@@ -119,7 +110,6 @@ Advanced order creation:
 | Refresh data | Click 🔄 button or wait 30 seconds |
 | Close position | Find in list → Click ✕ button |
 | Set stop loss | Find in list → Click 🛑 button → Enter price |
-| New position | Fill form → Click button |
 | Cancel order | Find in list → Click ✕ button |
 
 ---

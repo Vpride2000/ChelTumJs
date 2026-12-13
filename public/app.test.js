@@ -8,11 +8,27 @@ async function loadApp(context, { enabled = true } = {}) {
   if (enabled) runInNewContext('workEnabled = true', context);
 }
 
-test('trading forms use BTC/USD without asking for a ticker', async () => {
+test('work and Telegram checkboxes are in the header with accessible tooltips', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0];
+  assert.ok(header);
+  assert.match(header, /id="workEnabled"[^>]*aria-labelledby="workToggleTitle"[^>]*aria-describedby="workToggleDescription"/);
+  assert.match(header, /id="telegramDisabled"[^>]*disabled[^>]*aria-labelledby="telegramToggleTitle"[^>]*aria-describedby="telegramToggleDescription"/);
+  assert.match(header, /<span aria-hidden="true">Работа<\/span>/);
+  assert.match(header, /<span aria-hidden="true">Откл\. бота<\/span>/);
+  assert.match(header, /id="workToggleTitle">Начать работу/);
+  assert.match(header, /id="telegramToggleTitle">Отключить чат-бот/);
+  assert.match(header, /id="workToggleDescription">Пока работа остановлена/);
+  assert.match(header, /id="telegramToggleDescription">Когда переключатель включён/);
+  assert.equal((html.match(/id="workEnabled"/g) || []).length, 1);
+  assert.equal((html.match(/id="telegramDisabled"/g) || []).length, 1);
+});
+
+test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
-  assert.match(html, /Открыть позицию — BTC\/USD/);
-  assert.match(html, /Создать ордер — BTC\/USD/);
+  assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
+  assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
   assert.match(html, /id="telegramDisabled"/);
   assert.match(html, /Отключить чат-бот/);
 
@@ -118,13 +134,13 @@ test('Telegram requests can be collapsed and deleted from site history', async (
   assert.equal(toast.textContent, 'Заявка удалена.');
 });
 
-test('Telegram request shows details, requires a fresh calculation and records approval without an order', async () => {
+test('Telegram request requires a fresh calculation before sending a demo order', async () => {
   const id = '0123456789abcdef01234567';
   const list = { innerHTML: '' };
   const toast = { classList: { remove() {} } };
   const requests = [];
   let status = 'pending';
-  const calculation = { accountId: 'account', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000', marketTicker: 'BTC/USDT' };
+  const calculation = { accountId: 'account', marketId: 'market', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000', marketTicker: 'BTC/USDT' };
   const context = {
     document: {
       addEventListener() {},
@@ -136,32 +152,32 @@ test('Telegram request shows details, requires a fresh calculation and records a
       requests.push({ url, method: options.method, body: options.body });
       if (url.endsWith('/calculation')) return { ok: true, json: async () => calculation };
       if (url.endsWith('/approve')) {
-        status = 'approved';
-        return { ok: true, json: async () => ({ status, orderCreated: false }) };
+        status = 'submitted';
+        return { ok: true, json: async () => ({ status, orderId: 'order-1', orderStatus: 'executed' }) };
       }
       return { ok: true, json: async () => [{
         id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
         expiresAt: 1700086400000, entry: '100000', stop: '90000', status,
-        ...(status === 'approved' ? calculation : {}),
+        ...(status === 'submitted' ? calculation : {}),
       }] };
     },
   };
   await loadApp(context, { enabled: false });
   await context.loadSignals();
   assert.match(list.innerHTML, /Рассчитать<\/button>/);
-  assert.match(list.innerHTML, /disabled>Одобрить без ордера/);
+  assert.match(list.innerHTML, /disabled>Отправить на демо-счёт/);
   assert.match(list.innerHTML, /ТВХ \(ориентир\): 100000; SL: 90000/);
   runInNewContext('workEnabled = true', context);
   await context.calculateSignal(id);
-  assert.match(list.innerHTML, /баланс: 10000; маржа: 100/);
+  assert.match(list.innerHTML, /баланс: 10000; резерв: 100/);
   assert.match(list.innerHTML, /номинал \(оценка\): 500/);
   assert.match(list.innerHTML, /Индексная цена рынка BTC\/USDT/);
-  assert.doesNotMatch(list.innerHTML, /disabled>Одобрить без ордера/);
+  assert.doesNotMatch(list.innerHTML, /disabled>Отправить на демо-счёт/);
   await context.approveSignal(id);
   assert.deepEqual(JSON.parse(requests.find(request => request.url.endsWith('/approve')).body), {
-    accountId: 'account', balance: '10000000000000',
+    accountId: 'account', marketId: 'market', balance: '10000000000000',
   });
-  assert.match(list.innerHTML, /Одобрена без ордера/);
+  assert.match(list.innerHTML, /Ордер отправлен/);
   assert.equal(requests.some(request => request.url === '/api/orders'), false);
 });
 

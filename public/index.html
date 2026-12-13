@@ -15,6 +15,22 @@
                 <div class="header-info">
                     <span class="status error" id="connectionStatus">●</span>
                     <span id="statusText">Остановлено</span>
+                    <label class="header-toggle">
+                        <input type="checkbox" id="workEnabled" autocomplete="off" aria-labelledby="workToggleTitle" aria-describedby="workToggleDescription">
+                        <span aria-hidden="true">Работа</span>
+                        <span class="header-tooltip" role="tooltip">
+                            <strong id="workToggleTitle">Начать работу</strong>
+                            <span id="workToggleDescription">Пока работа остановлена, запросы к UPSACEL не отправляются, а показанные данные не обновляются.</span>
+                        </span>
+                    </label>
+                    <label class="header-toggle">
+                        <input type="checkbox" id="telegramDisabled" autocomplete="off" disabled aria-labelledby="telegramToggleTitle" aria-describedby="telegramToggleDescription">
+                        <span aria-hidden="true">Откл. бота</span>
+                        <span class="header-tooltip" role="tooltip">
+                            <strong id="telegramToggleTitle">Отключить чат-бот</strong>
+                            <span id="telegramToggleDescription">Когда переключатель включён, бот пропускает сообщения и нажатия кнопок; они не ставятся в очередь. Настройка действует для запущенного процесса бота.</span>
+                        </span>
+                    </label>
                 </div>
             </div>
         </header>
@@ -28,8 +44,8 @@
                     изменить параметры здесь нельзя.
                 </p>
                 <p class="signal-settings-notice">
-                    Подтверждённые в Telegram заявки поступают на сайт. Одобрение на сайте не создаёт ордер.
-                    Сайт не защищён авторизацией: любой посетитель может одобрить или отклонить заявку.
+                    Подтверждённые в Telegram заявки поступают на сайт. Отправка создаёт рыночный ордер на демо-счёте.
+                    Сайт не защищён авторизацией: любой посетитель может отправить заявку на исполнение.
                 </p>
 
                 <h3>Действующие правила предпросмотра</h3>
@@ -64,7 +80,15 @@
                     </div>
                     <div class="signal-setting">
                         <dt>Подтверждение</dt>
-                        <dd>Только автор сигнала может передать заявку на сайт. Одобрение на сайте не отправляет ордер.</dd>
+                        <dd>Только автор сигнала может передать заявку на сайт. После расчёта посетитель сайта может отправить ордер на демо-счёт.</dd>
+                    </div>
+                    <div class="signal-setting">
+                        <dt>Режим сделок</dt>
+                        <dd>Рыночный вход на демо-счёте со стоп-лоссом и отдельным подтверждением на сайте. Проскальзывание не ограничено.</dd>
+                    </div>
+                    <div class="signal-setting">
+                        <dt>Размер и плечо</dt>
+                        <dd>Плечо 5×, резерв 1% текущего баланса; фактическая маржа может быть меньше резерва с учётом расходов, номинал — оценочно в 5 раз больше резерва до расходов.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Повторы и память</dt>
@@ -85,16 +109,8 @@
                 <p class="signal-settings-intro">Эти параметры ещё не реализованы и не защищают счёт:</p>
                 <dl class="signal-settings-grid">
                     <div class="signal-setting">
-                        <dt>Режим сделок</dt>
-                        <dd>Отправка ордеров пока не реализована; заявка предполагает рыночный вход со стоп-лоссом и отдельным подтверждением.</dd>
-                    </div>
-                    <div class="signal-setting">
                         <dt>Лимиты входов</dt>
                         <dd>Дополнительные лимиты входов сейчас не применяются.</dd>
-                    </div>
-                    <div class="signal-setting">
-                        <dt>Размер и плечо</dt>
-                        <dd>В заявке: плечо 5×, маржа 1% текущего баланса; номинал — оценочно в 5 раз больше.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Дневной лимит</dt>
@@ -115,24 +131,9 @@
             </details>
 
             <section class="card">
-                <label for="workEnabled">
-                    <input type="checkbox" id="workEnabled" autocomplete="off">
-                    Начать работу
-                </label>
-                <p>Пока работа остановлена, запросы к UPSACEL не отправляются, а показанные данные не обновляются.</p>
-            </section>
-
-            <section class="card">
-                <label class="toggle-label" for="telegramDisabled">
-                    <input type="checkbox" id="telegramDisabled" autocomplete="off" disabled>
-                    Отключить чат-бот
-                </label>
-                <p>Когда переключатель включён, бот пропускает сообщения и нажатия кнопок; они не ставятся в очередь. Настройка действует для запущенного процесса бота.</p>
-            </section>
-
-            <section class="card">
                 <h2>Заявки из Telegram</h2>
-                <p>Только предпросмотр: одобрение не создаёт ордер. Сайт не защищён авторизацией.</p>
+                <p>Внимание: сайт не защищён авторизацией. Любой посетитель может отправить ордер на демо-счёт. Другие торговые API не ограничены демо-счётом.</p>
+                <p>Отправка заявок доступна только при включённой настройке SIGNAL_DEMO_EXECUTION_ENABLED на сервере.</p>
                 <button class="btn btn-primary" type="button" onclick="loadSignals()">Обновить заявки</button>
                 <div id="signalsList"><p class="empty-state">Загрузка заявок...</p></div>
             </section>
@@ -174,7 +175,7 @@
             </section>
 
             <!-- Open Position Form -->
-            <section class="card">
+            <section class="card" hidden>
                 <h2>Открыть позицию — BTC/USD</h2>
                 <form id="openPositionForm" class="form-grid">
                     <div class="form-group">
@@ -205,7 +206,7 @@
             </section>
 
             <!-- Create Order Form -->
-            <section class="card">
+            <section class="card" hidden>
                 <h2>Создать ордер — BTC/USD</h2>
                 <form id="createOrderForm" class="form-grid">
                     <div class="form-group">

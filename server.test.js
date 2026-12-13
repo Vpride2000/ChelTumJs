@@ -16,11 +16,17 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp, entry: '100', stop: '90',
   }, timestamp);
   store.telegramDecision(id, 123, 'confirm', timestamp);
+  const secondId = store.create(123, {
+    direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp, entry: '101', stop: '91',
+  }, timestamp).id;
+  store.telegramDecision(secondId, 123, 'confirm', timestamp);
   store.close();
   const childCode = `
     let delayInitialization = false;
     let balance = '10000000000000';
     let multipleAccounts = false;
+    let accountType = 'demo';
+    let orderFailure = false;
     let marketMode = 'normal';
     let finishInitialization;
     process.on('message', message => {
@@ -39,6 +45,21 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       } else if (message === 'single-account') {
         multipleAccounts = false;
         process.send({ single: true });
+      } else if (message === 'real-account') {
+        accountType = 'real';
+        process.send({ real: true });
+      } else if (message === 'demo-account') {
+        accountType = 'demo';
+        process.send({ demo: true });
+      } else if (message === 'fail-order') {
+        orderFailure = true;
+        process.send({ orderFailure: true });
+      } else if (message === 'disable-execution') {
+        delete process.env.SIGNAL_DEMO_EXECUTION_ENABLED;
+        process.send({ executionDisabled: true });
+      } else if (message === 'enable-execution') {
+        process.env.SIGNAL_DEMO_EXECUTION_ENABLED = 'true';
+        process.send({ executionEnabled: true });
       } else if (message.startsWith('market:')) {
         marketMode = message.slice(7);
         process.send({ marketMode });
@@ -49,8 +70,8 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       process.send({ path });
       if (path === '/accounts/with-risk-status') {
         if (delayInitialization) await new Promise(resolve => { finishInitialization = resolve; });
-        const accounts = [{ accountId: '00000000-0000-4000-8000-000000000001', status: 'active', apiTrading: true }];
-        if (multipleAccounts) accounts.push({ accountId: '00000000-0000-4000-8000-000000000003', status: 'active', apiTrading: true });
+        const accounts = [{ accountId: '00000000-0000-4000-8000-000000000001', type: accountType, status: 'active', apiTrading: true }];
+        if (multipleAccounts) accounts.push({ accountId: '00000000-0000-4000-8000-000000000003', type: 'demo', status: 'active', apiTrading: true });
         return new Response(JSON.stringify(accounts), {
           headers: { 'content-type': 'application/json' }
         });
@@ -60,6 +81,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       }
       if (path === '/v2/markets') {
         const market = {
+          id: '00000000-0000-4000-8000-000000000004',
           config: { ticker: 'BTC/USDT', baseAsset: 'BTC', quoteAsset: 'USD' },
           state: { indexPrice: marketMode === 'bad-price' ? '0' : '100000000000000' }
         };
@@ -68,6 +90,17 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
           market
         ];
         return new Response(JSON.stringify(markets), { headers: { 'content-type': 'application/json' } });
+      }
+      if (path === '/orders') {
+        const order = JSON.parse(options.body);
+        process.send({ order });
+        if (orderFailure) throw new Error('simulated network error');
+        return new Response(JSON.stringify({
+          id: 'order-1', status: 'executed', trader: order.accountId,
+          market: order.marketId, stopTriggerPrice: order.stopTriggerPrice,
+        }), {
+          headers: { 'content-type': 'application/json' }
+        });
       }
       if (path === '/positions/00000000-0000-4000-8000-000000000002') {
         return new Promise((resolve, reject) => {
@@ -81,7 +114,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     process.send({ port: server.address().port });
   `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', childCode], {
-    env: { ...process.env, UPSCALE_API_KEY: 'test-key', PORT: '0', SIGNAL_DB_PATH: dbPath },
+    env: { ...process.env, UPSCALE_API_KEY: 'test-key', PORT: '0', SIGNAL_DB_PATH: dbPath, SIGNAL_DEMO_EXECUTION_ENABLED: 'true' },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   t.after(async () => {
@@ -111,7 +144,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
   assert.equal((await fetch(`${base}/api/positions`)).status, 503);
   assert.equal(messages.filter(message => message.path).length, 0);
-  assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].id, id);
+  assert.ok((await (await fetch(`${base}/api/signals`)).json()).some(item => item.id === id));
   assert.deepEqual(await (await fetch(`${base}/api/telegram/status`)).json(), { enabled: true });
   assert.equal((await fetch(`${base}/api/telegram/status`, {
     method: 'POST',
@@ -140,6 +173,23 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal(calculation.notional, '500000000000');
   assert.equal(calculation.marketPrice, '100000000000000');
   assert.equal(calculation.marketTicker, 'BTC/USDT');
+  child.send('disable-execution');
+  await waitForMessage(message => message.executionDisabled);
+  assert.equal((await fetch(`${base}/api/signals/${id}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(calculation),
+  })).status, 403);
+  assert.equal(messages.some(message => message.path === '/orders'), false);
+  child.send('enable-execution');
+  await waitForMessage(message => message.executionEnabled);
+  child.send('real-account');
+  await waitForMessage(message => message.real);
+  assert.equal((await fetch(`${base}/api/signals/${id}/calculation`)).status, 409);
+  assert.equal((await fetch(`${base}/api/signals/${id}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(calculation),
+  })).status, 409);
+  assert.equal(messages.some(message => message.path === '/orders'), false);
+  child.send('demo-account');
+  await waitForMessage(message => message.demo);
   for (const mode of ['missing', 'duplicate', 'bad-price']) {
     child.send(`market:${mode}`);
     await waitForMessage(message => message.marketMode === mode);
@@ -162,12 +212,27 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   const approved = await fetch(`${base}/api/signals/${id}/approve`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(updated),
   });
-  assert.deepEqual(await approved.json(), { status: 'approved', orderCreated: false });
+  assert.deepEqual(await approved.json(), { status: 'submitted', orderId: 'order-1', orderStatus: 'executed' });
+  const { order } = await waitForMessage(message => message.order);
+  assert.deepEqual(order, {
+    accountId: '00000000-0000-4000-8000-000000000001',
+    marketId: '00000000-0000-4000-8000-000000000004',
+    type: 'market', direction: 'long', amount: updated.margin,
+    leverage: '5000000000', stopTriggerPrice: '90000000000',
+  });
   assert.equal((await approval()).status, 409);
-  assert.equal((await (await fetch(`${base}/api/signals`)).json())[0].balance, updated.balance);
-  assert.deepEqual(await (await fetch(`${base}/api/signals/${id}`, { method: 'DELETE' })).json(), { deleted: true });
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === id).balance, updated.balance);
   assert.equal((await fetch(`${base}/api/signals/${id}`, { method: 'DELETE' })).status, 409);
-  assert.deepEqual(await (await fetch(`${base}/api/signals`)).json(), []);
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === id).orderId, 'order-1');
+  child.send('fail-order');
+  await waitForMessage(message => message.orderFailure);
+  const uncertain = () => fetch(`${base}/api/signals/${secondId}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(updated),
+  });
+  assert.equal((await uncertain()).status, 502);
+  assert.equal((await uncertain()).status, 409);
+  assert.equal((await fetch(`${base}/api/signals/${secondId}`, { method: 'DELETE' })).status, 409);
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === secondId).status, 'execution_unknown');
   assert.equal((await fetch(`${base}/api/positions`)).status, 200);
 
   const positionPath = '/positions/00000000-0000-4000-8000-000000000002';
@@ -176,7 +241,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
   assert.equal((await closing).status, 500);
   assert.equal((await fetch(`${base}/api/positions`)).status, 503);
-  assert.equal(messages.some(message => message.path === '/orders'), false);
+  assert.equal(messages.filter(message => message.path === '/orders').length, 2);
 
   child.send('delay-init');
   await waitForMessage(message => message.delayed);

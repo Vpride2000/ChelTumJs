@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
 import { openSignalStore } from './lib/signal-store.js';
+import { toFp9 } from './lib/client.js';
 
 dotenv.config();
 
@@ -126,10 +127,10 @@ app.post('/api/telegram/status', (req, res) => {
 async function signalCalculation(activeManager) {
   const accounts = await activeManager.client.getAccountsWithRiskStatus();
   const eligible = Array.isArray(accounts)
-    ? accounts.filter(account => account.status === 'active' && account.apiTrading === true)
+    ? accounts.filter(account => account.type === 'demo' && account.status === 'active' && account.apiTrading === true)
     : [];
   if (eligible.length !== 1 || typeof eligible[0].accountId !== 'string') {
-    const error = new Error('Для расчёта требуется ровно один активный счёт с доступом к API.');
+    const error = new Error('Для расчёта требуется ровно один активный демо-счёт с доступом к API.');
     error.statusCode = 409;
     throw error;
   }
@@ -142,7 +143,7 @@ async function signalCalculation(activeManager) {
     ? markets.filter(market => market.config?.baseAsset === 'BTC' && market.config?.quoteAsset === 'USD')
     : [];
   const market = btcMarkets[0];
-  if (btcMarkets.length !== 1 || typeof market.state?.indexPrice !== 'string' ||
+  if (btcMarkets.length !== 1 || typeof market.id !== 'string' || typeof market.state?.indexPrice !== 'string' ||
       !/^[1-9]\d*$/.test(market.state.indexPrice)) {
     const error = new Error('Не удалось получить индексную цену единственного рынка с активами BTC и USD.');
     error.statusCode = 409;
@@ -161,7 +162,7 @@ async function signalCalculation(activeManager) {
     throw error;
   }
   return {
-    accountId, balance: balance.toString(), margin: margin.toString(), notional: (margin * 5n).toString(),
+    accountId, marketId: market.id, balance: balance.toString(), margin: margin.toString(), notional: (margin * 5n).toString(),
     marketPrice: market.state.indexPrice, marketTicker: market.config.ticker,
   };
 }
@@ -176,17 +177,52 @@ app.get('/api/signals/:id/calculation', checkApiKey, asyncHandler(async (req, re
 }));
 
 app.post('/api/signals/:id/approve', checkApiKey, asyncHandler(async (req, res) => {
-  if (!signals.getPending(req.params.id)) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
+  if (process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true') {
+    return res.status(403).json({ message: 'Исполнение заявок на демо-счёте не включено на сервере.' });
+  }
+  const signal = signals.getPending(req.params.id);
+  if (!signal) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   const activeManager = manager;
   const calculation = await signalCalculation(activeManager);
   if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена. Одобрение отменено.' });
-  if (req.body?.balance !== calculation.balance || req.body?.accountId !== calculation.accountId) {
-    return res.status(409).json({ message: 'Баланс или счёт изменился. Обновите расчёт и подтвердите заново.' });
+  if (req.body?.balance !== calculation.balance || req.body?.accountId !== calculation.accountId ||
+      req.body?.marketId !== calculation.marketId) {
+    return res.status(409).json({ message: 'Баланс, счёт или рынок изменился. Обновите расчёт и подтвердите заново.' });
   }
-  if (!signals.decide(req.params.id, 'approved', calculation)) {
+  const stop = toFp9(signal.stop);
+  const marketPrice = BigInt(calculation.marketPrice);
+  if ((signal.direction === 'LONG' && stop >= marketPrice) ||
+      (signal.direction === 'SHORT' && stop <= marketPrice)) {
+    return res.status(409).json({ message: 'Стоп-лосс недопустим относительно текущей цены рынка.' });
+  }
+  if (!signals.beginExecution(req.params.id, calculation)) {
     return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   }
-  res.json({ status: 'approved', orderCreated: false });
+  let order;
+  try {
+    order = await activeManager.client.createOrder({
+      accountId: calculation.accountId,
+      marketId: calculation.marketId,
+      type: 'market',
+      direction: signal.direction.toLowerCase(),
+      amount: calculation.margin,
+      leverage: '5000000000',
+      stopTriggerPrice: stop.toString(),
+    });
+  } catch (error) {
+    signals.finishExecution(req.params.id, 'execution_unknown', null, null, error.message);
+    console.error('Не удалось подтвердить результат отправки заявки:', error.message);
+    return res.status(502).json({ message: 'Результат отправки неизвестен. Проверьте ордера на демо-счёте; повторная отправка заблокирована.' });
+  }
+  const orderStatuses = ['active', 'executed', 'canceled', 'canceled_by_update', 'canceled_by_position', 'canceled_by_error'];
+  if (typeof order?.id !== 'string' || !orderStatuses.includes(order.status) ||
+      order.trader !== calculation.accountId || order.market !== calculation.marketId ||
+      order.stopTriggerPrice !== stop.toString()) {
+    signals.finishExecution(req.params.id, 'execution_unknown', null, null, 'Некорректный ответ UPSACEL.');
+    return res.status(502).json({ message: 'Ответ UPSACEL неполный. Проверьте ордера на демо-счёте; повторная отправка заблокирована.' });
+  }
+  signals.finishExecution(req.params.id, 'submitted', order.id, order.status, null);
+  res.json({ status: 'submitted', orderId: order.id, orderStatus: order.status });
 }));
 
 app.post('/api/signals/:id/reject', (req, res) => {

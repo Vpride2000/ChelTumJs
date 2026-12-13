@@ -133,10 +133,15 @@ function renderSignals() {
       expandedIds.add(item.dataset.signalId);
     }
   }
-  const labels = { pending: 'Ожидает одобрения', approved: 'Одобрена без ордера', rejected: 'Отклонена', expired: 'Срок истёк' };
+  const labels = {
+    pending: 'Ожидает одобрения', approved: 'Одобрена без ордера', rejected: 'Отклонена', expired: 'Срок истёк',
+    submitting: 'Отправляется или требует проверки', submitted: 'Ордер отправлен',
+    execution_unknown: 'Результат неизвестен — проверьте счёт',
+  };
   list.innerHTML = signalItems.map(item => {
     const validId = typeof item.id === 'string' && /^[0-9a-f]{24}$/.test(item.id);
-    const calculation = item.status === 'approved' ? item : signalCalculations.get(item.id);
+    const calculation = ['approved', 'submitting', 'submitted', 'execution_unknown'].includes(item.status)
+      ? item : signalCalculations.get(item.id);
     const amount = value => fp9Decimal(parseFp9(value)) ?? '—';
     return `<details class="signal-request" data-signal-id="${validId ? item.id : ''}" ${expandedIds.has(item.id) ? 'open' : ''}>
       <summary>
@@ -148,17 +153,19 @@ function renderSignals() {
       <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
-      <p>Плечо: 5×; маржа: 1% баланса.</p>
+      <p>Плечо: 5×; резерв: 1% баланса. Фактическая маржа может быть меньше с учётом расходов.</p>
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
-      баланс: ${amount(calculation?.balance)}; маржа: ${amount(calculation?.margin)};
+      баланс: ${amount(calculation?.balance)}; резерв: ${amount(calculation?.margin)};
       номинал (оценка): ${amount(calculation?.notional)}</p>
       ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
+      ${item.orderId ? `<p>ID ордера: ${escapeHtml(item.orderId)}; статус UPSACEL: ${escapeHtml(item.orderStatus)}</p>` : ''}
+      ${item.status === 'submitting' || item.status === 'execution_unknown' ? '<p>Проверьте ордера на демо-счёте. Повторная отправка заблокирована.</p>' : ''}
       ${item.status === 'pending' && validId ? `
         <button class="btn btn-primary" type="button" onclick="calculateSignal('${item.id}')" ${workEnabled ? '' : 'disabled'}>Рассчитать</button>
-        <button class="btn btn-success" type="button" onclick="approveSignal('${item.id}')" ${workEnabled && calculation ? '' : 'disabled'}>Одобрить без ордера</button>
+        <button class="btn btn-success" type="button" onclick="approveSignal('${item.id}')" ${workEnabled && calculation ? '' : 'disabled'}>Отправить на демо-счёт</button>
         <button class="btn btn-danger" type="button" onclick="rejectSignal('${item.id}')">Отклонить</button>
       ` : ''}
-      ${validId ? `<button class="btn btn-danger" type="button" onclick="deleteSignal('${item.id}')">Удалить</button>` : ''}
+      ${validId && !['submitting', 'submitted', 'execution_unknown'].includes(item.status) ? `<button class="btn btn-danger" type="button" onclick="deleteSignal('${item.id}')">Удалить</button>` : ''}
       </div>
     </details>`;
   }).join('');
@@ -187,15 +194,16 @@ async function calculateSignal(id) {
 
 async function approveSignal(id) {
   const calculation = signalCalculations.get(id);
-  if (!calculation || !confirm('Одобрить заявку без отправки ордера?')) return;
+  if (!calculation || !confirm('Отправить рыночный ордер со стоп-лоссом на демо-счёт? Резерв: 1% баланса; фактическая маржа может быть меньше. Проскальзывание не ограничено.')) return;
   try {
-    await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, balance: calculation.balance });
+    const result = await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, marketId: calculation.marketId, balance: calculation.balance });
     signalCalculations.delete(id);
     await loadSignals();
-    showToast('Заявка одобрена. Ордер не создан.');
+    showToast(`Ордер отправлен. Статус UPSACEL: ${result.orderStatus}`,
+      ['active', 'executed'].includes(result.orderStatus) ? 'success' : 'error');
   } catch (error) {
     signalCalculations.delete(id);
-    renderSignals();
+    await loadSignals();
   }
 }
 
