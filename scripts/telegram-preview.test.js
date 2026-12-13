@@ -77,9 +77,13 @@ for (const queued of [false, true]) test(queued
     let callbackData;
     let autoRequest;
     let queuedSent = false;
+    let finished = false;
     const queued = ${JSON.stringify(queued)};
     globalThis.fetch = async (url, options) => {
       if (url.endsWith('/getUpdates')) {
+        if (finished) return new Promise((resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+        });
         if (JSON.parse(options.body).timeout === 0) {
           if (queued && callbackData && !queuedSent) {
             queuedSent = true;
@@ -105,6 +109,7 @@ for (const queued of [false, true]) test(queued
         const body = JSON.parse(options.body);
         if (body.reply_markup) callbackData = body.reply_markup.inline_keyboard[0][0].callback_data;
         else {
+          finished = true;
           process.send({autoRequest,text:body.text});
           setImmediate(() => process.exit(0));
         }
@@ -120,7 +125,7 @@ for (const queued of [false, true]) test(queued
   });
   t.after(async () => {
     if (child.exitCode === null) {
-      child.kill();
+      child.kill('SIGKILL');
       await new Promise(resolve => child.once('exit', resolve));
     }
     rmSync(directory, { recursive: true, force: true });
@@ -146,4 +151,15 @@ for (const queued of [false, true]) test(queued
     assert.match(message.autoRequest.token, /^[0-9a-f]{64}$/);
     assert.match(message.text, /Статус UPSACEL: executed/);
   }
+  const exitCode = await Promise.race([
+    new Promise(resolve => {
+      if (child.exitCode !== null) resolve(child.exitCode);
+      else child.once('exit', resolve);
+    }),
+    new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Bot did not exit after processing the update.')), 5000);
+      t.after(() => clearTimeout(timeout));
+    }),
+  ]);
+  assert.equal(exitCode, 0);
 });
