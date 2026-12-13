@@ -31,7 +31,7 @@ body {
 .container {
     max-width: 1200px;
     margin: 0 auto;
-    padding: 20px;
+    padding: 20px 20px 260px;
 }
 
 /* Header */
@@ -615,47 +615,57 @@ body {
     transform: none;
 }
 
-/* Toast Notifications */
-.toast {
+.message-panel {
     position: fixed;
     bottom: 20px;
     right: 20px;
-    padding: 16px 20px;
+    z-index: 110;
+    width: min(360px, calc(100vw - 40px));
+    padding: 12px 14px;
     background: rgba(26, 26, 46, 0.95);
     border: 1px solid var(--border-color);
     border-radius: 8px;
     color: var(--text-primary);
     font-size: 14px;
-    max-width: 300px;
     box-shadow: var(--shadow);
-    opacity: 0;
-    transform: translateY(10px);
-    transition: all 0.3s ease;
-    pointer-events: none;
 }
 
-.toast.show {
-    opacity: 1;
-    transform: translateY(0);
-    pointer-events: auto;
+.message-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
 }
 
-.toast.success {
-    border-color: var(--success-color);
-    background: rgba(13, 61, 31, 0.9);
-    color: var(--success-color);
+.message-panel-header h2 {
+    font-size: 15px;
 }
 
-.toast.error {
-    border-color: var(--danger-color);
-    background: rgba(61, 13, 13, 0.9);
-    color: var(--danger-color);
+.message-clear {
+    padding: 6px 10px;
+    background: var(--border-color);
+    color: var(--text-primary);
+    font-size: 11px;
+}
+
+.message-list {
+    max-height: min(200px, 30vh);
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    line-height: 1.45;
+}
+
+.message-list:empty::before {
+    content: "Сообщений пока нет";
+    color: var(--text-secondary);
 }
 
 /* Responsive Design */
 @media (max-width: 768px) {
     .container {
-        padding: 10px;
+        padding: 10px 10px calc(30vh + 100px);
     }
 
     .header-content {
@@ -701,10 +711,10 @@ body {
         flex: 1;
     }
 
-    .toast {
-        left: 20px;
-        right: 20px;
-        max-width: none;
+    .message-panel {
+        right: 10px;
+        bottom: 10px;
+        width: min(360px, calc(100vw - 20px));
     }
 }
 

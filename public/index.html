@@ -240,8 +240,13 @@
         </main>
     </div>
 
-    <!-- Toast Notifications -->
-    <div id="toast" class="toast"></div>
+    <aside class="message-panel" aria-labelledby="messagePanelTitle">
+        <div class="message-panel-header">
+            <h2 id="messagePanelTitle">Сообщения</h2>
+            <button type="button" class="btn message-clear" onclick="clearMessages()">Очистить</button>
+        </div>
+        <div id="toast" class="message-list" role="log" aria-live="polite" aria-relevant="additions text"></div>
+    </aside>
 
     <script src="app.js"></script>
 </body>

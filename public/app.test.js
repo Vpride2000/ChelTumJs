@@ -8,6 +8,27 @@ async function loadApp(context, { enabled = true } = {}) {
   if (enabled) runInNewContext('workEnabled = true', context);
 }
 
+test('message panel keeps errors and statuses until cleared', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /class="message-panel"/);
+  assert.match(html, /onclick="clearMessages\(\)"/);
+  const log = { textContent: '' };
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { assert.equal(id, 'toast'); return log; },
+    },
+  };
+  await loadApp(context, { enabled: false });
+  context.showToast('Сбой <API>', 'error');
+  context.showToast('Обновлено');
+  assert.match(log.textContent, /Статус: Обновлено/);
+  assert.match(log.textContent, /Ошибка: Сбой <API>/);
+  assert.ok(log.textContent.indexOf('Обновлено') < log.textContent.indexOf('Сбой'));
+  context.clearMessages();
+  assert.equal(log.textContent, '');
+});
+
 test('work and Telegram checkboxes are in the header with accessible tooltips', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0];
@@ -131,7 +152,7 @@ test('Telegram requests can be collapsed and deleted from site history', async (
   assert.deepEqual(requests.map(request => request.method), ['GET', 'GET', 'DELETE']);
   assert.equal(requests[2].url, `/api/signals/${id}`);
   assert.match(list.innerHTML, /Заявок пока нет/);
-  assert.equal(toast.textContent, 'Заявка удалена.');
+  assert.match(toast.textContent, /Статус: Заявка удалена\./);
 });
 
 test('Telegram request requires a fresh calculation before sending a demo order', async () => {
@@ -314,7 +335,7 @@ test('refresh displays positions and orders before requesting account markets', 
   await context.refreshData();
   assert.match(elements.positionsList.innerHTML, /Количество<\/span>\s*<span class="value">1/);
   assert.match(elements.positionsList.innerHTML, /Индексная цена<\/span>\s*<span class="value">-/);
-  assert.equal(elements.toast.textContent, 'Markets unavailable');
+  assert.match(elements.toast.textContent, /Ошибка: Markets unavailable/);
   assert.equal(button.disabled, false);
 });
 
@@ -432,7 +453,7 @@ test('failed activation leaves work and controls disabled', async () => {
   assert.equal(checkbox.checked, false);
   assert.equal(checkbox.disabled, false);
   assert.equal(elements.workControls.disabled, true);
-  assert.equal(elements.toast.textContent, 'Unavailable');
+  assert.match(elements.toast.textContent, /Ошибка: Unavailable/);
 });
 
 test('read refresh waits for Retry-After after a 429', async () => {
@@ -467,7 +488,7 @@ test('read refresh waits for Retry-After after a 429', async () => {
   };
   await loadApp(context);
   await context.refreshData({ automatic: true });
-  assert.equal(elements.toast.textContent, 'Rate limit exceeded');
+  assert.match(elements.toast.textContent, /Ошибка: Rate limit exceeded/);
   assert.equal(elements.statusText.textContent, 'Connection Error ✗');
   now += 119000;
   await context.refreshData({ automatic: true });

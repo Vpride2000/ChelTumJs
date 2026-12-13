@@ -60,15 +60,17 @@ const api = {
   }
 };
 
-// Toast notification
 function showToast(message, type = 'success') {
-  const toast = document.getElementById('toast');
-  toast.textContent = message;
-  toast.className = `toast show ${type}`;
-  
-  setTimeout(() => {
-    toast.classList.remove('show');
-  }, 3000);
+  const log = document.getElementById('toast');
+  const time = new Date().toLocaleTimeString('ru-RU');
+  const prefix = type === 'error' ? 'Ошибка' : 'Статус';
+  const entry = `[${time}] ${prefix}: ${message}`;
+  log.textContent = log.textContent ? `${entry}\n\n${log.textContent}` : entry;
+  log.scrollTop = 0;
+}
+
+function clearMessages() {
+  document.getElementById('toast').textContent = '';
 }
 
 // Format currency
