@@ -8,12 +8,15 @@ let signalItems = [];
 let closedOrdersOffset = 0;
 let closedOrdersTotal = 0;
 let closedOrdersLoadingGeneration = null;
+let accountKeys = [];
+let selectedAccountKeyId = null;
 const signalCalculations = new Map();
 
 // API utility
 const api = {
   async request(method, endpoint, body = null) {
     const localControlRequest = endpoint === '/signals' || endpoint === '/telegram/status' || endpoint === '/auto-approval' ||
+      endpoint === '/account-keys' || endpoint === '/account-keys/active' ||
       /^\/signals\/[0-9a-f]{24}(?:\/reject)?$/.test(endpoint);
     if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localControlRequest) {
       const error = new Error('Работа остановлена. Включите «Начать работу».');
@@ -298,6 +301,53 @@ async function setAutoApproval(checkbox) {
   }
 }
 
+async function loadAccountKeys() {
+  const selector = document.getElementById('accountKey');
+  if (!selector) return;
+  selector.disabled = true;
+  try {
+    const state = await api.get('/account-keys');
+    if (!state || !Array.isArray(state.accounts) || !state.accounts.length ||
+        state.accounts.some(account => !account || typeof account.id !== 'string' ||
+          !/^[12]$/.test(account.id) || typeof account.label !== 'string') ||
+        !state.accounts.some(account => account.id === state.selected)) {
+      showToast('Сервер вернул некорректный список счетов UPSCALE.', 'error');
+      return;
+    }
+    accountKeys = state.accounts;
+    selectedAccountKeyId = state.selected;
+    selector.innerHTML = accountKeys.map(account =>
+      `<option value="${escapeHtml(account.id)}">${escapeHtml(account.label)}</option>`
+    ).join('');
+    selector.value = selectedAccountKeyId;
+    selector.disabled = workEnabled || accountKeys.length < 2;
+  } catch (error) {
+    selector.disabled = true;
+    if (!(error && error.message)) throw error;
+  }
+}
+
+async function setAccountKey(selector) {
+  const previous = selectedAccountKeyId;
+  selector.disabled = true;
+  try {
+    const result = await api.post('/account-keys/active', { keyId: selector.value });
+    if (!result || !accountKeys.some(account => account.id === result.selected)) {
+      showToast('Сервер выбрал неизвестный счёт UPSCALE.', 'error');
+      if (previous !== null) selector.value = previous;
+      return;
+    }
+    selectedAccountKeyId = result.selected;
+    selector.value = selectedAccountKeyId;
+    const account = accountKeys.find(item => item.id === selectedAccountKeyId);
+    showToast(`Выбран ${account.label}. Включите работу для подключения.`);
+  } catch (error) {
+    if (previous !== null) selector.value = previous;
+  } finally {
+    selector.disabled = workEnabled || accountKeys.length < 2;
+  }
+}
+
 // Refresh all data
 async function refreshData({ automatic = false } = {}) {
   if (!workEnabled) {
@@ -358,8 +408,10 @@ async function refreshData({ automatic = false } = {}) {
 async function setWorkEnabled(checkbox) {
   const accountControls = document.getElementById('accountControls');
   const controls = document.getElementById('workControls');
+  const accountKeySelector = document.getElementById('accountKey');
   const generation = ++workGeneration;
   checkbox.disabled = true;
+  if (accountKeySelector) accountKeySelector.disabled = true;
   if (checkbox.checked) {
     document.getElementById('statusText').textContent = 'Подключение...';
     try {
@@ -375,6 +427,7 @@ async function setWorkEnabled(checkbox) {
       checkbox.checked = false;
       accountControls.disabled = true;
       controls.disabled = true;
+      if (accountKeySelector) accountKeySelector.disabled = accountKeys.length < 2;
       document.getElementById('connectionStatus').classList.add('error');
       document.getElementById('statusText').textContent = 'Остановлено';
     } finally {
@@ -388,6 +441,7 @@ async function setWorkEnabled(checkbox) {
     renderSignals();
     accountControls.disabled = true;
     controls.disabled = true;
+    if (accountKeySelector) accountKeySelector.disabled = accountKeys.length < 2;
     document.getElementById('connectionStatus').classList.add('error');
     document.getElementById('statusText').textContent = 'Остановлено';
     try {
@@ -830,6 +884,9 @@ document.addEventListener('DOMContentLoaded', () => {
   telegramCheckbox.addEventListener('change', () => setTelegramDisabled(telegramCheckbox));
   const autoCheckbox = document.getElementById('autoApproval');
   autoCheckbox.addEventListener('change', () => setAutoApproval(autoCheckbox));
+  const accountKeySelector = document.getElementById('accountKey');
+  accountKeySelector.addEventListener('change', () => setAccountKey(accountKeySelector));
+  loadAccountKeys();
   loadTelegramStatus();
   loadAutoApproval();
   loadSignals();

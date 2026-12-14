@@ -71,7 +71,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     });
     globalThis.fetch = async (url, options) => {
       const path = new URL(url).pathname;
-      process.send({ path });
+      process.send({ path, authorization: options.headers?.Authorization });
       if (path === '/accounts/with-risk-status') {
         if (delayInitialization) await new Promise(resolve => { finishInitialization = resolve; });
         const accounts = [{ accountId: '00000000-0000-4000-8000-000000000001', type: accountType, status: 'active', apiTrading: true }];
@@ -126,7 +126,10 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     process.send({ port: server.address().port });
   `;
   const child = spawn(process.execPath, ['--input-type=module', '-e', childCode], {
-    env: { ...process.env, UPSCALE_API_KEY: 'test-key', PORT: '0', SIGNAL_DB_PATH: dbPath, SIGNAL_DEMO_EXECUTION_ENABLED: 'true' },
+    env: {
+      ...process.env, UPSCALE_API_KEY: 'test-key', UPSCALE_API_KEY2: 'test-key-2',
+      PORT: '0', SIGNAL_DB_PATH: dbPath, SIGNAL_DEMO_EXECUTION_ENABLED: 'true',
+    },
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
   let botStore;
@@ -157,6 +160,13 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   const base = `http://127.0.0.1:${port}`;
   botStore = openSignalStore(dbPath);
   assert.equal(botStore.getAutoApprovalToken(), null);
+  assert.deepEqual(await (await fetch(`${base}/api/account-keys`)).json(), {
+    accounts: [{ id: '1', label: 'UPSCALE 1' }, { id: '2', label: 'UPSCALE 2' }],
+    selected: '1',
+  });
+  assert.equal((await fetch(`${base}/api/account-keys/active`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '3' }),
+  })).status, 400);
   assert.deepEqual(await (await fetch(`${base}/api/auto-approval`)).json(), { enabled: false, available: false });
   const toggleAuto = enabled => fetch(`${base}/api/auto-approval`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
@@ -191,6 +201,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
 
   assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
   await waitForMessage(message => message.path === '/accounts/with-risk-status');
+  assert.equal((await fetch(`${base}/api/account-keys/active`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '2' }),
+  })).status, 409);
   assert.deepEqual(messages.filter(message => message.path).map(message => message.path), ['/accounts/with-risk-status']);
   assert.equal((await fetch(`${base}/api/orders/history?offset=-1`)).status, 400);
   assert.equal((await fetch(`${base}/api/orders/history?offset=9007199254740991`)).status, 400);
@@ -357,6 +370,16 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await toggleAuto(true)).status, 200);
   assert.equal((await autoRequest(fallbackId, interrupted.ticket)).status, 403);
   assert.equal(botStore.getPending(fallbackId).id, fallbackId);
+  assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
+  assert.deepEqual(await (await fetch(`${base}/api/account-keys/active`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '2' }),
+  })).json(), { selected: '2' });
+  assert.equal((await (await fetch(`${base}/api/account-keys`)).json()).selected, '2');
+  assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
+  const secondAccountCall = await waitForMessage(message =>
+    message.path === '/accounts/with-risk-status' && message.authorization === 'Bearer test-key-2');
+  assert.equal(secondAccountCall.authorization, 'Bearer test-key-2');
+  assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
   botStore.close();
   botStore = null;
 });

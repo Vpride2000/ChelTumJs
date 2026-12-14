@@ -45,9 +45,17 @@
 
         <!-- Main content -->
         <main class="main-content">
-            <fieldset id="accountControls" class="work-controls" disabled>
-                <section class="card summary-card">
-                    <h2>Аккаунт</h2>
+            <section class="card summary-card">
+                <div class="account-switcher">
+                    <label for="accountKey">Счёт UPSCALE</label>
+                    <select id="accountKey" disabled aria-describedby="accountKeyHelp"></select>
+                    <span id="accountKeyHelp">Остановите работу, чтобы переключить счёт.</span>
+                </div>
+                <fieldset id="accountControls" class="account-summary-controls" disabled>
+                    <div class="account-summary-header">
+                        <h2>Аккаунт</h2>
+                        <button class="btn btn-primary btn-compact" onclick="refreshData()">🔄 Обновить</button>
+                    </div>
                     <div class="summary-grid">
                         <div class="summary-item">
                             <span class="label">Баланс</span>
@@ -66,9 +74,8 @@
                             <span class="value" id="positionCount">0</span>
                         </div>
                     </div>
-                    <button class="btn btn-primary" onclick="refreshData()">🔄 Обновить</button>
-                </section>
-            </fieldset>
+                </fieldset>
+            </section>
 
             <details class="card signal-settings" aria-labelledby="signalSettingsTitle">
                 <summary><h2 id="signalSettingsTitle">Настройка обработки сигналов</h2></summary>

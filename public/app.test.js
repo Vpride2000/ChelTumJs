@@ -85,7 +85,7 @@ test('auto approval checkbox reads server state and requires confirmation to ena
 test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('id="accountControls"') < html.indexOf('<details class="card signal-settings"'));
-  assert.match(html, /id="accountControls" class="work-controls" disabled>\s*<section class="card summary-card">\s*<h2>Аккаунт<\/h2>/);
+  assert.match(html, /<section class="card summary-card">\s*<div class="account-switcher">[\s\S]*?id="accountKey"[\s\S]*?<\/div>\s*<fieldset id="accountControls" class="account-summary-controls" disabled>\s*<div class="account-summary-header">\s*<h2>Аккаунт<\/h2>\s*<button class="btn btn-primary btn-compact" onclick="refreshData\(\)">🔄 Обновить<\/button>/);
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
@@ -118,6 +118,49 @@ test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   assert.equal(requests.length, 2);
   assert.equal(requests[0].payload.ticker, 'BTC/USD');
   assert.equal(requests[1].payload.ticker, 'BTC/USD');
+});
+
+test('UPSCALE account selector lists configured accounts and restores selection on failure', async () => {
+  const selector = { innerHTML: '', value: '', disabled: true };
+  const toast = { textContent: '' };
+  const requests = [];
+  let failSwitch = false;
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'accountKey' ? selector : toast; },
+    },
+    fetch: async (url, options) => {
+      requests.push({ url, method: options.method, body: options.body });
+      if (options.method === 'POST') {
+        if (failSwitch) return { ok: false, status: 409, json: async () => ({ message: 'Остановите работу.' }) };
+        return { ok: true, json: async () => ({ selected: JSON.parse(options.body).keyId }) };
+      }
+      return { ok: true, json: async () => ({
+        accounts: [{ id: '1', label: 'UPSCALE 1' }, { id: '2', label: 'UPSCALE 2' }],
+        selected: '1',
+      }) };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  await context.loadAccountKeys();
+  assert.match(selector.innerHTML, /UPSCALE 1/);
+  assert.match(selector.innerHTML, /UPSCALE 2/);
+  assert.equal(selector.value, '1');
+  assert.equal(selector.disabled, false);
+
+  selector.value = '2';
+  await context.setAccountKey(selector);
+  assert.deepEqual(requests[1], {
+    url: '/api/account-keys/active', method: 'POST', body: JSON.stringify({ keyId: '2' }),
+  });
+  assert.equal(selector.value, '2');
+  assert.match(toast.textContent, /Выбран UPSCALE 2/);
+
+  failSwitch = true;
+  selector.value = '1';
+  await context.setAccountKey(selector);
+  assert.equal(selector.value, '2');
 });
 
 test('Telegram disable checkbox reads and saves bot status while trading is stopped', async () => {
@@ -508,6 +551,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   elements.workEnabled = checkbox;
   elements.telegramDisabled = { checked: false, disabled: true, addEventListener() {} };
   elements.autoApproval = { checked: false, disabled: true, addEventListener() {} };
+  elements.accountKey = { value: '1', disabled: true, addEventListener() {} };
   const context = {
     document: {
       addEventListener(event, callback) { if (event === 'DOMContentLoaded') onReady = callback; },
@@ -526,7 +570,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
     },
   };
   await loadApp(context, { enabled: false });
-  runInNewContext('loadTelegramStatus = () => {}; loadSignals = () => {}; loadAutoApproval = () => {};', context);
+  runInNewContext('loadAccountKeys = () => {}; loadTelegramStatus = () => {}; loadSignals = () => {}; loadAutoApproval = () => {};', context);
   onReady();
   assert.deepEqual(timers.map(timer => timer.delay), [30000]);
   await timers[0].callback();

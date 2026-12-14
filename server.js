@@ -31,6 +31,14 @@ let manager = null;
 let workController = null;
 let startAttempt = null;
 let autoApprovalToken = null;
+let selectedAccountKeyId = '1';
+
+function getAccountKeys() {
+  return [
+    { id: '1', label: 'UPSCALE 1', apiKey: process.env.UPSCALE_API_KEY },
+    { id: '2', label: 'UPSCALE 2', apiKey: process.env.UPSCALE_API_KEY2 },
+  ].filter(account => account.apiKey);
+}
 
 function disableAutoApproval() {
   autoApprovalToken = null;
@@ -68,10 +76,31 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+app.get('/api/account-keys', (req, res) => {
+  const accounts = getAccountKeys().map(({ id, label }) => ({ id, label }));
+  res.json({ accounts, selected: selectedAccountKeyId });
+});
+
+app.post('/api/account-keys/active', (req, res) => {
+  if (manager || startAttempt) {
+    return res.status(409).json({ message: 'Остановите работу перед переключением счёта.' });
+  }
+  const account = getAccountKeys().find(item => item.id === req.body?.keyId);
+  if (!account) {
+    return res.status(400).json({ message: 'Выберите доступный счёт UPSCALE.' });
+  }
+  selectedAccountKeyId = account.id;
+  res.json({ selected: selectedAccountKeyId });
+});
+
 app.post('/api/work/start', asyncHandler(async (req, res) => {
   if (!manager && !startAttempt) {
     const controller = new AbortController();
-    const candidate = new TradeManager(process.env.UPSCALE_API_KEY, { signal: controller.signal });
+    const account = getAccountKeys().find(item => item.id === selectedAccountKeyId);
+    if (!account) {
+      return res.status(503).json({ message: 'Выбранный ключ UPSCALE недоступен.' });
+    }
+    const candidate = new TradeManager(account.apiKey, { signal: controller.signal });
     workController = controller;
     startAttempt = (async () => {
       const timeout = setTimeout(() => controller.abort(), 30000);
