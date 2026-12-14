@@ -201,8 +201,11 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/orders/history?offset=40`)).status, 502);
   const calculation = await (await fetch(`${base}/api/signals/${id}/calculation`)).json();
   assert.equal(calculation.balance, '10000000000000');
-  assert.equal(calculation.margin, '100000000000');
-  assert.equal(calculation.notional, '500000000000');
+  assert.equal(calculation.risk, '100000000000');
+  assert.equal(calculation.stopDistance, '10000000000');
+  assert.equal(calculation.baseSize, '10000000000');
+  assert.equal(calculation.notional, '1000000000000');
+  assert.equal(calculation.margin, '200000000000');
   assert.equal(calculation.marketPrice, '100000000000000');
   assert.equal(calculation.marketTicker, 'BTC/USDT');
   child.send('disable-execution');
@@ -242,6 +245,8 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   });
   assert.equal((await approval()).status, 409);
   const updated = await (await fetch(`${base}/api/signals/${id}/calculation`)).json();
+  assert.equal(updated.risk, '200000000000');
+  assert.equal(updated.margin, '400000000000');
   const approved = await fetch(`${base}/api/signals/${id}/approve`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(updated),
   });

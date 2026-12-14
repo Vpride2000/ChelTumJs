@@ -84,6 +84,8 @@ test('auto approval checkbox reads server state and requires confirmation to ena
 
 test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.ok(html.indexOf('id="accountControls"') < html.indexOf('<details class="card signal-settings"'));
+  assert.match(html, /id="accountControls" class="work-controls" disabled>\s*<section class="card summary-card">\s*<h2>Аккаунт<\/h2>/);
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
@@ -198,7 +200,12 @@ test('Telegram request requires a fresh calculation before sending a demo order'
   const toast = { classList: { remove() {} } };
   const requests = [];
   let status = 'pending';
-  const calculation = { accountId: 'account', marketId: 'market', balance: '10000000000000', margin: '100000000000', notional: '500000000000', marketPrice: '100000000000000', marketTicker: 'BTC/USDT' };
+  const calculation = {
+    accountId: 'account', marketId: 'market', balance: '10000000000000',
+    risk: '100000000000', stopDistance: '10000000000000', baseSize: '10000000',
+    margin: '200000000000', notional: '1000000000000', leverage: '5000000000',
+    marketPrice: '100000000000000', marketTicker: 'BTC/USDT',
+  };
   const context = {
     document: {
       addEventListener() {},
@@ -227,8 +234,11 @@ test('Telegram request requires a fresh calculation before sending a demo order'
   assert.match(list.innerHTML, /ТВХ \(ориентир\): 100000; SL: 90000/);
   runInNewContext('workEnabled = true', context);
   await context.calculateSignal(id);
-  assert.match(list.innerHTML, /баланс: 10000; резерв: 100/);
-  assert.match(list.innerHTML, /номинал \(оценка\): 500/);
+  assert.match(list.innerHTML, /риск при стопе \(1% баланса\): 100 USD/);
+  assert.match(list.innerHTML, /дистанция ТВХ–SL: 10000 USD/);
+  assert.match(list.innerHTML, /объём позиции: 0\.01 BTC/);
+  assert.match(list.innerHTML, /номинал: 1000 USD/);
+  assert.match(list.innerHTML, /требуемая маржа при плече 5×: 200 USD/);
   assert.match(list.innerHTML, /Индексная цена рынка BTC\/USDT/);
   assert.doesNotMatch(list.innerHTML, /disabled>Отправить на демо-счёт/);
   await context.approveSignal(id);
@@ -354,9 +364,10 @@ test('closed BTC orders render final statuses, amounts and paginated history', a
   await loadApp(context);
   assert.equal(await context.loadClosedOrders(), true);
   assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
-  assert.match(elements.closedOrdersList.innerHTML, /Количество \(BTC\)<\/span><span class="value">0\.5/);
-  assert.match(elements.closedOrdersList.innerHTML, /100000/);
+  assert.match(elements.closedOrdersList.innerHTML, /Количество: 0\.5 BTC/);
+  assert.match(elements.closedOrdersList.innerHTML, /100,000\.00 USD/);
   assert.match(elements.closedOrdersList.innerHTML, /-12\.5 USD/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID:/);
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /cancelOrder/);
   assert.equal(elements.closedOrdersCount.textContent, '1–20 из 21');
   assert.equal(elements.closedOrdersPrev.disabled, true);
@@ -379,6 +390,35 @@ test('closed BTC orders render final statuses, amounts and paginated history', a
   assert.equal(await context.loadClosedOrders(), false);
 });
 
+test('closed trades group linked stop orders without displaying identifiers', async () => {
+  const elements = {
+    closedOrdersList: { innerHTML: '' }, closedOrdersCount: { textContent: '' },
+    closedOrdersPrev: {}, closedOrdersNext: {}, toast: { textContent: '' },
+  };
+  const entry = {
+    id: 'entry-order-id', status: 'executed', type: 'market', direction: 'short',
+    amount: '3086000000000', stopTriggerPrice: '47063000000000',
+    indexPrice: '46760000000000', realizedPnl: null, createdAt: '2026-01-02T03:04:05Z',
+  };
+  const stop = {
+    id: 'stop-order-id', parentOrderId: entry.id, positionId: 'position-id',
+    status: 'executed', type: 'stop', direction: 'short', amount: '330000000',
+    triggerPrice: '47063000000000', indexPrice: '47070000000000',
+    realizedPnl: '-100000000000', createdAt: '2026-01-02T04:04:05Z',
+  };
+  const context = {
+    document: { addEventListener() {}, getElementById(id) { return elements[id]; } },
+    fetch: async () => ({ ok: true, json: async () => ({ data: [stop, entry], totalCount: 2 }) }),
+  };
+  await loadApp(context);
+  assert.equal(await context.loadClosedOrders(), true);
+  assert.equal((elements.closedOrdersList.innerHTML.match(/class="closed-order-item"/g) || []).length, 1);
+  assert.match(elements.closedOrdersList.innerHTML, /Стоп-лосс · Исполнен/);
+  assert.match(elements.closedOrdersList.innerHTML, /SL 47,063\.00 USD/);
+  assert.match(elements.closedOrdersList.innerHTML, /PnL -100 USD/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /entry-order-id|stop-order-id|position-id/);
+});
+
 test('history from an old work session cannot overwrite a restarted session', async () => {
   const elements = {
     closedOrdersList: { innerHTML: '' }, closedOrdersCount: { textContent: '' },
@@ -392,7 +432,7 @@ test('history from an old work session cannot overwrite a restarted session', as
       calls++;
       if (calls === 1) {
         await new Promise(resolve => { release = resolve; });
-        return { ok: true, json: async () => ({ data: [{ id: 'old', status: 'executed' }], totalCount: 1 }) };
+        return { ok: true, json: async () => ({ data: [{ id: 'old', status: 'canceled' }], totalCount: 1 }) };
       }
       return { ok: true, json: async () => ({ data: [{ id: 'new', status: 'executed' }], totalCount: 1 }) };
     },
@@ -403,8 +443,9 @@ test('history from an old work session cannot overwrite a restarted session', as
   assert.equal(await context.loadClosedOrders(), true);
   release();
   assert.equal(await old, false);
-  assert.match(elements.closedOrdersList.innerHTML, /ID: new/);
-  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID: old/);
+  assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /Отменён/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID:/);
 });
 
 test('refresh displays positions and orders before requesting account markets', async () => {
@@ -461,7 +502,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   const button = {};
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
+    'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const checkbox = { checked: false, addEventListener() {} };
   elements.workEnabled = checkbox;
@@ -500,9 +541,11 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   await activation;
   assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders', '/api/orders/history?offset=0']);
   assert.equal(elements.statusText.textContent, 'Connected ✓');
+  assert.equal(elements.accountControls.disabled, false);
   assert.equal(button.disabled, false);
   checkbox.checked = false;
   await context.setWorkEnabled(checkbox);
+  assert.equal(elements.accountControls.disabled, true);
   assert.equal(elements.workControls.disabled, true);
   assert.equal(elements.statusText.textContent, 'Остановлено');
   await timers[0].callback();
@@ -515,7 +558,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
   const button = {};
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText', 'workControls',
+    'connectionStatus', 'statusText', 'accountControls', 'workControls',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const context = {
     document: {
@@ -539,6 +582,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
   await refresh;
   assert.deepEqual(requests, ['/api/account-summary', '/api/work/stop']);
   assert.equal(elements.statusText.textContent, 'Остановлено');
+  assert.equal(elements.accountControls.disabled, true);
   assert.equal(elements.workControls.disabled, true);
   await assert.rejects(runInNewContext('api.get("/positions")', context), /Работа остановлена/);
   assert.equal(requests.length, 2);
@@ -546,6 +590,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
 
 test('failed activation leaves work and controls disabled', async () => {
   const elements = {
+    accountControls: { disabled: true },
     workControls: { disabled: true },
     statusText: {},
     connectionStatus: { classList: { add() {} } },
@@ -569,6 +614,7 @@ test('failed activation leaves work and controls disabled', async () => {
   assert.deepEqual(requests, ['/api/work/start']);
   assert.equal(checkbox.checked, false);
   assert.equal(checkbox.disabled, false);
+  assert.equal(elements.accountControls.disabled, true);
   assert.equal(elements.workControls.disabled, true);
   assert.match(elements.toast.textContent, /Ошибка: Unavailable/);
 });

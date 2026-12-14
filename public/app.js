@@ -160,10 +160,9 @@ function renderSignals() {
       <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
-      <p>Плечо: 5×; резерв: 1% баланса. Фактическая маржа может быть меньше с учётом расходов.</p>
+      <p>Расчёт: риск при стопе (1% баланса): ${amount(calculation?.risk)} USD; дистанция ТВХ–SL: ${amount(calculation?.stopDistance)} USD; объём позиции: ${amount(calculation?.baseSize)} BTC; номинал: ${amount(calculation?.notional)} USD; требуемая маржа при плече 5×: ${amount(calculation?.margin)} USD.</p>
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
-      баланс: ${amount(calculation?.balance)}; резерв: ${amount(calculation?.margin)};
-      номинал (оценка): ${amount(calculation?.notional)}</p>
+      баланс: ${amount(calculation?.balance)}</p>
       ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
       ${item.orderId ? `<p>ID ордера: ${escapeHtml(item.orderId)}; статус UPSACEL: ${escapeHtml(item.orderStatus)}</p>` : ''}
       ${item.status === 'submitting' || item.status === 'execution_unknown' ? '<p>Проверьте ордера на демо-счёте. Повторная отправка заблокирована.</p>' : ''}
@@ -201,7 +200,7 @@ async function calculateSignal(id) {
 
 async function approveSignal(id) {
   const calculation = signalCalculations.get(id);
-  if (!calculation || !confirm('Отправить рыночный ордер со стоп-лоссом на демо-счёт? Резерв: 1% баланса; фактическая маржа может быть меньше. Проскальзывание не ограничено.')) return;
+  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить убыток.`)) return;
   try {
     const result = await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, marketId: calculation.marketId, balance: calculation.balance });
     signalCalculations.delete(id);
@@ -357,6 +356,7 @@ async function refreshData({ automatic = false } = {}) {
 }
 
 async function setWorkEnabled(checkbox) {
+  const accountControls = document.getElementById('accountControls');
   const controls = document.getElementById('workControls');
   const generation = ++workGeneration;
   checkbox.disabled = true;
@@ -365,6 +365,7 @@ async function setWorkEnabled(checkbox) {
     try {
       await api.post('/work/start');
       workEnabled = true;
+      accountControls.disabled = false;
       controls.disabled = false;
       renderSignals();
       checkbox.disabled = false;
@@ -372,6 +373,7 @@ async function setWorkEnabled(checkbox) {
       await refreshData({ automatic: true });
     } catch (error) {
       checkbox.checked = false;
+      accountControls.disabled = true;
       controls.disabled = true;
       document.getElementById('connectionStatus').classList.add('error');
       document.getElementById('statusText').textContent = 'Остановлено';
@@ -384,6 +386,7 @@ async function setWorkEnabled(checkbox) {
     closedOrdersTotal = 0;
     signalCalculations.clear();
     renderSignals();
+    accountControls.disabled = true;
     controls.disabled = true;
     document.getElementById('connectionStatus').classList.add('error');
     document.getElementById('statusText').textContent = 'Остановлено';
@@ -574,28 +577,56 @@ function renderClosedOrders(orders) {
     executed: 'Исполнен', canceled: 'Отменён', canceled_by_position: 'Отменён при закрытии позиции',
     canceled_by_error: 'Ошибка исполнения', canceled_by_update: 'Заменён',
   };
-  list.innerHTML = orders.map(order => {
+  const orderById = new Map(orders.filter(order => typeof order.id === 'string').map(order => [order.id, order]));
+  const linkedOrders = new Map();
+  for (const order of orders) {
+    if (typeof order.parentOrderId !== 'string' || !orderById.has(order.parentOrderId)) continue;
+    const children = linkedOrders.get(order.parentOrderId) || [];
+    children.push(order);
+    linkedOrders.set(order.parentOrderId, children);
+  }
+  const typeLabels = { stop: 'Стоп-лосс', take: 'Тейк-профит', trailing_stop: 'Трейлинг-стоп' };
+  const renderLinkedOrder = order => {
+    const status = Object.hasOwn(statuses, order.status) ? statuses[order.status] : order.status;
+    const { amount } = orderAmount(order);
+    const trigger = [order.triggerPrice, order.stopPrice, order.stopTriggerPrice]
+      .map(parseFp9)
+      .find(price => price !== null && price > 0n) ?? null;
+    const executionPrice = parseFp9(order.indexPrice);
+    const pnl = parseFp9(order.realizedPnl);
+    const label = typeLabels[order.type] || order.type || 'Ордер';
+    return `<div class="closed-order-linked">
+      <strong>${escapeHtml(label)} · ${escapeHtml(status || '-')}</strong>
+      <span>${trigger === null ? '' : `SL ${formatQuotedFp9(trigger, 'USD')} · `}
+      исполнение ${formatQuotedFp9(executionPrice, 'USD')} · объём ${fp9Decimal(amount) ?? '-'} BTC
+      · PnL ${pnl === null ? '-' : `${fp9Decimal(pnl)} USD`}</span>
+      ${order.errorCode ? `<span>Ошибка: ${escapeHtml(order.errorCode)}</span>` : ''}
+      ${order.reason ? `<span>Причина отмены: ${escapeHtml(order.reason)}</span>` : ''}
+    </div>`;
+  };
+  list.innerHTML = orders.filter(order => !order.parentOrderId || !orderById.has(order.parentOrderId)).map(order => {
     const { baseAmount, amount } = orderAmount(order);
     const date = typeof order.createdAt === 'string' ? new Date(order.createdAt) : null;
     const created = date && !Number.isNaN(date.getTime()) ? date.toLocaleString('ru-RU') : '-';
-    const price = fp9Decimal(parseFp9(order.indexPrice));
+    const price = formatQuotedFp9(parseFp9(order.indexPrice), 'USD');
     const pnl = fp9Decimal(parseFp9(order.realizedPnl));
     const status = Object.hasOwn(statuses, order.status) ? statuses[order.status] : order.status;
+    const stopPrice = parseFp9(order.stopTriggerPrice);
     return `
-      <div class="order-item">
-        <div class="order-header">
-          <div><strong>BTC</strong> <span>${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}</span></div>
+      <div class="closed-order-item">
+        <div class="closed-order-header">
+          <div><strong>BTC</strong> <span>${escapeHtml(order.type || '-')} · ${escapeHtml(order.direction || '-')}</span></div>
+          <span>${escapeHtml(status || '-')} · ${escapeHtml(created)}</span>
         </div>
-        <div class="order-details">
-          <div class="position-detail"><span class="label">Статус</span><span class="value">${escapeHtml(status || '-')}</span></div>
-          <div class="position-detail"><span class="label">Создан</span><span class="value">${escapeHtml(created)}</span></div>
-          <div class="position-detail"><span class="label">${baseAmount ? 'Количество (BTC)' : 'Сумма (валюта котировки)'}</span><span class="value">${fp9Decimal(amount) ?? '-'}</span></div>
-          <div class="position-detail"><span class="label">Индексная цена при исполнении</span><span class="value">${price ?? '-'}</span></div>
-          <div class="position-detail"><span class="label">Реализованный PnL</span><span class="value">${pnl === null ? '-' : `${pnl} USD`}</span></div>
+        <div class="closed-order-summary">
+          <span>${baseAmount ? 'Количество' : 'Сумма'}: ${fp9Decimal(amount) ?? '-'} ${baseAmount ? 'BTC' : 'USD'}</span>
+          <span>Исполнение: ${price}</span>
+          ${stopPrice !== null && stopPrice > 0n ? `<span>SL: ${formatQuotedFp9(stopPrice, 'USD')}</span>` : ''}
+          <span class="${pnl === null ? '' : pnl.startsWith('-') ? 'negative' : 'positive'}">PnL: ${pnl === null ? '-' : `${pnl} USD`}</span>
         </div>
-        ${order.errorCode ? `<div>Ошибка: ${escapeHtml(order.errorCode)}</div>` : ''}
-        ${order.reason ? `<div>Причина отмены: ${escapeHtml(order.reason)}</div>` : ''}
-        <div>ID: ${escapeHtml(order.id || '-')}</div>
+        ${(linkedOrders.get(order.id) || []).map(renderLinkedOrder).join('')}
+        ${order.errorCode ? `<div class="closed-order-note">Ошибка: ${escapeHtml(order.errorCode)}</div>` : ''}
+        ${order.reason ? `<div class="closed-order-note">Причина отмены: ${escapeHtml(order.reason)}</div>` : ''}
       </div>`;
   }).join('');
 }

@@ -45,6 +45,31 @@
 
         <!-- Main content -->
         <main class="main-content">
+            <fieldset id="accountControls" class="work-controls" disabled>
+                <section class="card summary-card">
+                    <h2>Аккаунт</h2>
+                    <div class="summary-grid">
+                        <div class="summary-item">
+                            <span class="label">Баланс</span>
+                            <span class="value" id="balance">-</span>
+                        </div>
+                        <div class="summary-item">
+                            <span class="label">Результат PnL</span>
+                            <span class="value" id="pnl">-</span>
+                        </div>
+                        <div class="summary-item">
+                            <span class="label">Коэффициент риска</span>
+                            <span class="value" id="riskRatio">-</span>
+                        </div>
+                        <div class="summary-item">
+                            <span class="label">Открытые позиции</span>
+                            <span class="value" id="positionCount">0</span>
+                        </div>
+                    </div>
+                    <button class="btn btn-primary" onclick="refreshData()">🔄 Обновить</button>
+                </section>
+            </fieldset>
+
             <details class="card signal-settings" aria-labelledby="signalSettingsTitle">
                 <summary><h2 id="signalSettingsTitle">Настройка обработки сигналов</h2></summary>
                 <p class="signal-settings-intro">
@@ -96,7 +121,7 @@
                     </div>
                     <div class="signal-setting">
                         <dt>Размер и плечо</dt>
-                        <dd>Плечо 5×, резерв 1% текущего баланса; фактическая маржа может быть меньше резерва с учётом расходов, номинал — оценочно в 5 раз больше резерва до расходов.</dd>
+                        <dd>Риск при срабатывании SL — 1% текущего баланса (например, $100 при балансе $10 000), отдельно от маржи. Объём BTC = риск / расстояние от ТВХ до SL; номинал = объём BTC × ТВХ; требуемая маржа при плече 5× = номинал / 5. ТВХ служит ориентиром для рыночного входа, поэтому проскальзывание может изменить фактический риск.</dd>
                     </div>
                     <div class="signal-setting">
                         <dt>Повторы и память</dt>
@@ -147,30 +172,6 @@
             </section>
 
             <fieldset id="workControls" class="work-controls" disabled>
-            <!-- Summary Section -->
-            <section class="card summary-card">
-                <h2>Аккаунт</h2>
-                <div class="summary-grid">
-                    <div class="summary-item">
-                        <span class="label">Баланс</span>
-                        <span class="value" id="balance">-</span>
-                    </div>
-                    <div class="summary-item">
-                        <span class="label">Результат PnL</span>
-                        <span class="value" id="pnl">-</span>
-                    </div>
-                    <div class="summary-item">
-                        <span class="label">Коэффициент риска</span>
-                        <span class="value" id="riskRatio">-</span>
-                    </div>
-                    <div class="summary-item">
-                        <span class="label">Открытые позиции</span>
-                        <span class="value" id="positionCount">0</span>
-                    </div>
-                </div>
-                <button class="btn btn-primary" onclick="refreshData()">🔄 Обновить</button>
-            </section>
-
             <!-- Positions Section -->
             <section class="card">
                 <div class="section-header">
@@ -214,8 +215,8 @@
             </section>
 
             <section class="card">
-                <h2>Закрытые ордера — BTC</h2>
-                <p>Исполненные и отменённые ордера текущей фазы счёта, начиная с последних.</p>
+                <h2>Закрытые сделки и стопы — BTC</h2>
+                <p>Связанные стопы показаны вместе со сделкой. Отображаются последние исполненные и отменённые ордера текущей фазы счёта.</p>
                 <div id="closedOrdersList" class="orders-list" aria-live="polite">
                     <p class="empty-state">Включите работу для загрузки истории.</p>
                 </div>

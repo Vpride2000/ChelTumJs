@@ -5,6 +5,7 @@ import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
 import { openSignalStore } from './lib/signal-store.js';
 import { toFp9 } from './lib/client.js';
+import { calculateStopRiskSizing } from './lib/risk-sizing.js';
 import { randomBytes } from 'node:crypto';
 
 dotenv.config();
@@ -159,7 +160,7 @@ app.post('/api/auto-approval', (req, res) => {
   res.json({ enabled: autoApprovalToken !== null, available: manager !== null && process.env.SIGNAL_DEMO_EXECUTION_ENABLED === 'true' });
 });
 
-async function signalCalculation(activeManager) {
+async function signalCalculation(activeManager, signal) {
   const accounts = await activeManager.client.getAccountsWithRiskStatus();
   const eligible = Array.isArray(accounts)
     ? accounts.filter(account => account.type === 'demo' && account.status === 'active' && account.apiTrading === true)
@@ -190,22 +191,22 @@ async function signalCalculation(activeManager) {
     throw error;
   }
   const balance = BigInt(risk.currentBalance);
-  const margin = balance / 100n;
-  if (margin === 0n) {
-    const error = new Error('Баланс слишком мал для расчёта заявки.');
-    error.statusCode = 409;
-    throw error;
-  }
+  const sizing = calculateStopRiskSizing(
+    balance.toString(),
+    toFp9(signal.entry).toString(),
+    toFp9(signal.stop).toString()
+  );
   return {
-    accountId, marketId: market.id, balance: balance.toString(), margin: margin.toString(), notional: (margin * 5n).toString(),
+    accountId, marketId: market.id, balance: balance.toString(), ...sizing,
     marketPrice: market.state.indexPrice, marketTicker: market.config.ticker,
   };
 }
 
 app.get('/api/signals/:id/calculation', checkApiKey, asyncHandler(async (req, res) => {
-  if (!signals.getPending(req.params.id)) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
+  const signal = signals.getPending(req.params.id);
+  if (!signal) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   const activeManager = manager;
-  const calculation = await signalCalculation(activeManager);
+  const calculation = await signalCalculation(activeManager, signal);
   if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена. Расчёт отменён.' });
   if (!signals.getPending(req.params.id)) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   res.json(calculation);
@@ -229,7 +230,7 @@ async function executeSignal(id, expected, epoch = null) {
     process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true';
   let calculation;
   try {
-    calculation = await signalCalculation(activeManager);
+    calculation = await signalCalculation(activeManager, signal);
   } catch (error) {
     if (canceled()) throw signalError('Работа или автоодобрение остановлены. Заявка доступна для ручного подтверждения.', 409);
     throw error;
@@ -258,7 +259,7 @@ async function executeSignal(id, expected, epoch = null) {
       type: 'market',
       direction: signal.direction.toLowerCase(),
       amount: calculation.margin,
-      leverage: '5000000000',
+      leverage: calculation.leverage,
       stopTriggerPrice: stop.toString(),
     });
   } catch (error) {
