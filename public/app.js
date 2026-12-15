@@ -1,5 +1,5 @@
 let readCooldownUntil = 0;
-let refreshInProgress = false;
+let refreshInProgressGeneration = null;
 let workEnabled = false;
 let workGeneration = 0;
 let autoApprovalGeneration = 0;
@@ -11,6 +11,14 @@ let closedOrdersLoadingGeneration = null;
 let accountKeys = [];
 let selectedAccountKeyId = null;
 const signalCalculations = new Map();
+
+function setReadCooldown(retryAfter) {
+  const seconds = typeof retryAfter === 'string' && /^\d+$/.test(retryAfter) ? Number(retryAfter) : NaN;
+  const retryDate = typeof retryAfter === 'string' && Number.isNaN(seconds) ? Date.parse(retryAfter) : NaN;
+  const delay = Number.isFinite(seconds) ? seconds * 1000
+    : Number.isFinite(retryDate) ? retryDate - Date.now() : 60000;
+  readCooldownUntil = Math.max(readCooldownUntil, Date.now() + Math.max(1000, delay));
+}
 
 // API utility
 const api = {
@@ -38,12 +46,7 @@ const api = {
       
       if (!response.ok) {
         if (method === 'GET' && response.status === 429) {
-          const retryAfter = response.headers?.get('Retry-After');
-          const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : NaN;
-          const retryDate = retryAfter && Number.isNaN(seconds) ? Date.parse(retryAfter) : NaN;
-          const delay = Number.isFinite(seconds) ? seconds * 1000
-            : Number.isFinite(retryDate) ? retryDate - Date.now() : 60000;
-          readCooldownUntil = Math.max(readCooldownUntil, Date.now() + Math.max(1000, delay));
+          setReadCooldown(response.headers?.get('Retry-After'));
         }
         throw new Error(data.message || `HTTP ${response.status}`);
       }
@@ -354,7 +357,7 @@ async function refreshData({ automatic = false } = {}) {
     if (!automatic) showToast('Работа остановлена. Включите «Начать работу».', 'error');
     return;
   }
-  if (refreshInProgress) return;
+  if (refreshInProgressGeneration === workGeneration) return;
   if (Date.now() < readCooldownUntil) {
     if (!automatic) {
       const seconds = Math.ceil((readCooldownUntil - Date.now()) / 1000);
@@ -362,8 +365,8 @@ async function refreshData({ automatic = false } = {}) {
     }
     return;
   }
-  refreshInProgress = true;
   const generation = workGeneration;
+  refreshInProgressGeneration = generation;
   try {
     document.querySelector('[onclick="refreshData()"]').disabled = true;
     
@@ -400,8 +403,10 @@ async function refreshData({ automatic = false } = {}) {
       document.getElementById('statusText').textContent = workEnabled ? 'Connection Error ✗' : 'Остановлено';
     }
   } finally {
-    document.querySelector('[onclick="refreshData()"]').disabled = false;
-    refreshInProgress = false;
+    if (refreshInProgressGeneration === generation) {
+      document.querySelector('[onclick="refreshData()"]').disabled = false;
+      refreshInProgressGeneration = null;
+    }
   }
 }
 
@@ -437,6 +442,10 @@ async function setWorkEnabled(checkbox) {
     workEnabled = false;
     closedOrdersOffset = 0;
     closedOrdersTotal = 0;
+    document.getElementById('closedOrdersList').innerHTML = '<p class="empty-state">Включите работу для загрузки истории.</p>';
+    document.getElementById('closedOrdersCount').textContent = '';
+    document.getElementById('closedOrdersPrev').disabled = true;
+    document.getElementById('closedOrdersNext').disabled = true;
     signalCalculations.clear();
     renderSignals();
     accountControls.disabled = true;

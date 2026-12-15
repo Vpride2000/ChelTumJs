@@ -29,6 +29,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     let accountType = 'demo';
     let orderFailure = false;
     let marketMode = 'normal';
+    let accountListMode = 'normal';
     let finishInitialization;
     process.on('message', message => {
       if (message === 'delay-init') {
@@ -46,6 +47,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       } else if (message === 'single-account') {
         multipleAccounts = false;
         process.send({ single: true });
+      } else if (message.startsWith('account-list:')) {
+        accountListMode = message.slice(13);
+        process.send({ accountListMode });
       } else if (message === 'real-account') {
         accountType = 'real';
         process.send({ real: true });
@@ -74,8 +78,25 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
       process.send({ path, authorization: options.headers?.Authorization });
       if (path === '/accounts/with-risk-status') {
         if (delayInitialization) await new Promise(resolve => { finishInitialization = resolve; });
+        if (options.headers.Authorization === 'Bearer test-key-2' && accountListMode === 'fail') {
+          throw new Error('simulated failure');
+        }
+        if (options.headers.Authorization === 'Bearer test-key-2' && accountListMode === 'rate-limit') {
+          return new Response(JSON.stringify({ message: 'Too many requests' }), {
+            status: 429, headers: { 'content-type': 'application/json', 'retry-after': '120' }
+          });
+        }
+        if (options.headers.Authorization === 'Bearer test-key-2' && accountListMode === 'invalid') {
+          return new Response('{}', { headers: { 'content-type': 'application/json' } });
+        }
+        if (options.headers.Authorization === 'Bearer test-key-2' && accountListMode === 'empty') {
+          return new Response('[]', { headers: { 'content-type': 'application/json' } });
+        }
         const accounts = [{ accountId: '00000000-0000-4000-8000-000000000001', type: accountType, status: 'active', apiTrading: true }];
         if (multipleAccounts) accounts.push({ accountId: '00000000-0000-4000-8000-000000000003', type: 'demo', status: 'active', apiTrading: true });
+        if (options.headers.Authorization === 'Bearer test-key-2' && accountListMode !== 'missing-target') {
+          accounts.push({ accountId: '9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2', type: accountType, status: 'active', apiTrading: true });
+        }
         return new Response(JSON.stringify(accounts), {
           headers: { 'content-type': 'application/json' }
         });
@@ -95,7 +116,8 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
         ];
         return new Response(JSON.stringify(markets), { headers: { 'content-type': 'application/json' } });
       }
-      if (path === '/orders/00000000-0000-4000-8000-000000000001/BTC/history') {
+      if (path === '/orders/00000000-0000-4000-8000-000000000001/BTC/history' ||
+          path === '/orders/9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2/BTC/history') {
         const query = new URL(url).searchParams;
         process.send({ historyLimit: query.get('limit'), historyOffset: query.get('offset') });
         const result = query.get('offset') === '40'
@@ -177,6 +199,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await toggleAuto(true)).status, 409);
   assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
   assert.equal((await fetch(`${base}/api/positions`)).status, 503);
+  assert.equal((await fetch(`${base}/api/accounts`)).status, 503);
   assert.equal((await fetch(`${base}/api/orders/history`)).status, 503);
   assert.equal(messages.filter(message => message.path).length, 0);
   assert.ok((await (await fetch(`${base}/api/signals`)).json()).some(item => item.id === id));
@@ -205,6 +228,31 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '2' }),
   })).status, 409);
   assert.deepEqual(messages.filter(message => message.path).map(message => message.path), ['/accounts/with-risk-status']);
+  child.send('multiple-accounts');
+  await waitForMessage(message => message.multiple);
+  const accountResponse = await (await fetch(`${base}/api/accounts`)).json();
+  assert.deepEqual(accountResponse.groups.map(group => [group.keyId, group.accounts.length]), [['1', 2], ['2', 1]]);
+  assert.equal(accountResponse.groups[0].accounts[0].accountId, '00000000-0000-4000-8000-000000000001');
+  assert.equal(accountResponse.groups[1].accounts[0].accountId, '9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2');
+  assert.equal(JSON.stringify(accountResponse).includes('test-key'), false);
+  assert.ok(messages.some(message => message.authorization === 'Bearer test-key-2'));
+  child.send('single-account');
+  await waitForMessage(message => message.single);
+  for (const mode of ['fail', 'invalid', 'empty', 'rate-limit']) {
+    child.send(`account-list:${mode}`);
+    await waitForMessage(message => message.accountListMode === mode);
+    const groups = (await (await fetch(`${base}/api/accounts`)).json()).groups;
+    assert.equal(groups[0].accounts.length, 1);
+    if (mode === 'empty') assert.deepEqual(groups[1].accounts, []);
+    else assert.match(groups[1].error, /Не удалось загрузить/);
+    if (mode === 'rate-limit') {
+      assert.equal(groups[1].rateLimited, true);
+      assert.equal(groups[1].retryAfter, '120');
+    }
+  }
+  child.send('account-list:normal');
+  await waitForMessage(message => message.accountListMode === 'normal');
+  messages.length = 0;
   assert.equal((await fetch(`${base}/api/orders/history?offset=-1`)).status, 400);
   assert.equal((await fetch(`${base}/api/orders/history?offset=9007199254740991`)).status, 400);
   const historyResponse = await fetch(`${base}/api/orders/history?offset=20`);
@@ -375,10 +423,45 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '2' }),
   })).json(), { selected: '2' });
   assert.equal((await (await fetch(`${base}/api/account-keys`)).json()).selected, '2');
+  child.send('account-list:missing-target');
+  await waitForMessage(message => message.accountListMode === 'missing-target');
+  const missingTarget = await fetch(`${base}/api/work/start`, { method: 'POST' });
+  assert.equal(missingTarget.status, 409);
+  assert.match((await missingTarget.json()).message, /9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2/);
+  assert.equal((await (await fetch(`${base}/api/health`)).json()).manager_initialized, false);
+  messages.length = 0;
+  child.send('account-list:normal');
+  await waitForMessage(message => message.accountListMode === 'normal');
   assert.equal((await fetch(`${base}/api/work/start`, { method: 'POST' })).status, 200);
   const secondAccountCall = await waitForMessage(message =>
     message.path === '/accounts/with-risk-status' && message.authorization === 'Bearer test-key-2');
   assert.equal(secondAccountCall.authorization, 'Bearer test-key-2');
+  const target = '9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2';
+  assert.equal((await fetch(`${base}/api/orders/history?offset=0`)).status, 200);
+  assert.ok(messages.some(message => message.path === `/orders/${target}/BTC/history` &&
+    message.authorization === 'Bearer test-key-2'));
+  const secondCalculation = await (await fetch(`${base}/api/signals/${fallbackId}/calculation`)).json();
+  assert.equal(secondCalculation.accountId, target);
+  child.send('real-account');
+  await waitForMessage(message => message.real);
+  assert.equal((await fetch(`${base}/api/signals/${fallbackId}/calculation`)).status, 409);
+  child.send('demo-account');
+  await waitForMessage(message => message.demo);
+  child.send('reset-order');
+  await waitForMessage(message => message.orderReset);
+  messages.length = 0;
+  const secondApproval = await fetch(`${base}/api/signals/${fallbackId}/approve`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(secondCalculation),
+  });
+  assert.equal(secondApproval.status, 200);
+  assert.equal((await waitForMessage(message => message.order)).order.accountId, target);
+  assert.equal((await fetch(`${base}/api/positions/open`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 403);
+  assert.equal((await fetch(`${base}/api/orders`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accountId: 'other' }) })).status, 403);
+  assert.equal((await fetch(`${base}/api/orders/stop-loss`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 403);
+  assert.equal((await fetch(`${base}/api/orders/foreign`, { method: 'DELETE' })).status, 403);
+  assert.equal((await fetch(`${base}/api/positions/foreign`)).status, 403);
+  assert.equal((await fetch(`${base}/api/history/positions/foreign`)).status, 403);
+  assert.ok(messages.some(message => message.path === `/accounts/${target}/risk-status`));
   assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
   botStore.close();
   botStore = null;

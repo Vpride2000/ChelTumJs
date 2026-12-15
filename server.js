@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
 import { openSignalStore } from './lib/signal-store.js';
-import { toFp9 } from './lib/client.js';
+import { UpscaleClient, toFp9 } from './lib/client.js';
 import { calculateStopRiskSizing } from './lib/risk-sizing.js';
 import { randomBytes } from 'node:crypto';
 
@@ -32,11 +32,12 @@ let workController = null;
 let startAttempt = null;
 let autoApprovalToken = null;
 let selectedAccountKeyId = '1';
+const SECOND_KEY_ACCOUNT_ID = '9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2';
 
 function getAccountKeys() {
   return [
     { id: '1', label: 'UPSCALE 1', apiKey: process.env.UPSCALE_API_KEY },
-    { id: '2', label: 'UPSCALE 2', apiKey: process.env.UPSCALE_API_KEY2 },
+    { id: '2', label: 'UPSCALE 2', apiKey: process.env.UPSCALE_API_KEY2, accountId: SECOND_KEY_ACCOUNT_ID },
   ].filter(account => account.apiKey);
 }
 
@@ -101,11 +102,12 @@ app.post('/api/work/start', asyncHandler(async (req, res) => {
       return res.status(503).json({ message: 'Выбранный ключ UPSCALE недоступен.' });
     }
     const candidate = new TradeManager(account.apiKey, { signal: controller.signal });
+    candidate.restrictedAccountId = account.accountId || null;
     workController = controller;
     startAttempt = (async () => {
       const timeout = setTimeout(() => controller.abort(), 30000);
       try {
-        await candidate.initialize();
+        await candidate.initialize(candidate.restrictedAccountId);
         if (controller.signal.aborted) {
           const error = new Error('Работа остановлена во время подключения.');
           error.statusCode = 409;
@@ -192,7 +194,8 @@ app.post('/api/auto-approval', (req, res) => {
 async function signalCalculation(activeManager, signal) {
   const accounts = await activeManager.client.getAccountsWithRiskStatus();
   const eligible = Array.isArray(accounts)
-    ? accounts.filter(account => account.type === 'demo' && account.status === 'active' && account.apiTrading === true)
+    ? accounts.filter(account => account.type === 'demo' && account.status === 'active' && account.apiTrading === true &&
+      (!activeManager.restrictedAccountId || account.accountId === activeManager.restrictedAccountId))
     : [];
   if (eligible.length !== 1 || typeof eligible[0].accountId !== 'string') {
     const error = new Error('Для расчёта требуется ровно один активный демо-счёт с доступом к API.');
@@ -333,6 +336,36 @@ app.get('/api/account-summary', checkApiKey, asyncHandler(async (req, res) => {
   res.json(summary);
 }));
 
+app.get('/api/accounts', checkApiKey, asyncHandler(async (req, res) => {
+  const activeManager = manager;
+  const signal = workController.signal;
+  const groups = await Promise.all(getAccountKeys().map(async ({ id, label, apiKey, accountId }) => {
+    try {
+      const accounts = await new UpscaleClient(apiKey, { signal }).getAccountsWithRiskStatus();
+      if (!Array.isArray(accounts) || accounts.some(account =>
+        !account || typeof account.accountId !== 'string' || !account.accountId)) {
+        throw new Error('Invalid accounts response');
+      }
+      return {
+        keyId: id, label,
+        accounts: accounts.filter(item => !accountId || item.accountId === accountId).map(({ accountId, type, status, apiTrading }) => ({
+          accountId, type, status, apiTrading,
+        })),
+      };
+    } catch (error) {
+      console.error(`❌ Не удалось загрузить счета ${label}.`);
+      return {
+        keyId: id, label, error: 'Не удалось загрузить счета UPSCALE.',
+        ...(error.statusCode === 429 ? { rateLimited: true, retryAfter: error.retryAfter } : {}),
+      };
+    }
+  }));
+  if (manager !== activeManager || signal.aborted) {
+    return res.status(409).json({ message: 'Работа остановлена. Загрузка счетов отменена.' });
+  }
+  res.json({ groups });
+}));
+
 // Получить все открытые позиции
 app.get('/api/positions', checkApiKey, asyncHandler(async (req, res) => {
   const positions = await manager.client.getActivePositions(manager.accountId);
@@ -341,7 +374,12 @@ app.get('/api/positions', checkApiKey, asyncHandler(async (req, res) => {
 
 // Получить позицию по ID
 app.get('/api/positions/:positionId', checkApiKey, asyncHandler(async (req, res) => {
-  const position = await manager.client.getPosition(req.params.positionId);
+  const activeManager = manager;
+  const position = await activeManager.client.getPosition(req.params.positionId);
+  if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена.' });
+  if (activeManager.restrictedAccountId && position?.trader !== activeManager.restrictedAccountId) {
+    return res.status(403).json({ message: 'Позиция не принадлежит разрешённому счёту.' });
+  }
   res.json(position);
 }));
 
@@ -380,6 +418,9 @@ app.get('/api/markets', checkApiKey, asyncHandler(async (req, res) => {
 
 // Открыть позицию
 app.post('/api/positions/open', checkApiKey, asyncHandler(async (req, res) => {
+  if (manager.restrictedAccountId) {
+    return res.status(403).json({ message: 'Открытие позиции через этот API для второго ключа недоступно.' });
+  }
   const { marketId, direction, reserve, leverage } = req.body;
   
   if (!marketId || !direction || !reserve) {
@@ -410,18 +451,32 @@ app.post('/api/positions/close-all', checkApiKey, asyncHandler(async (req, res) 
 
 // Создать ордер
 app.post('/api/orders', checkApiKey, asyncHandler(async (req, res) => {
+  if (manager.restrictedAccountId) {
+    return res.status(403).json({ message: 'Создание произвольных ордеров для второго ключа недоступно.' });
+  }
   const order = await manager.client.createOrder(req.body);
   res.json(order);
 }));
 
 // Отменить ордер
 app.delete('/api/orders/:orderId', checkApiKey, asyncHandler(async (req, res) => {
-  const result = await manager.client.cancelOrder(req.params.orderId);
+  const activeManager = manager;
+  if (activeManager.restrictedAccountId) {
+    const orders = await activeManager.client.getActiveOrders(activeManager.restrictedAccountId);
+    if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена.' });
+    if (!Array.isArray(orders) || !orders.some(order => order.id === req.params.orderId)) {
+      return res.status(403).json({ message: 'Ордер не найден на разрешённом счёте.' });
+    }
+  }
+  const result = await activeManager.client.cancelOrder(req.params.orderId);
   res.json(result);
 }));
 
 // Поместить stop-loss
 app.post('/api/orders/stop-loss', checkApiKey, asyncHandler(async (req, res) => {
+  if (manager.restrictedAccountId) {
+    return res.status(403).json({ message: 'Установка стоп-лосса через этот API для второго ключа недоступна.' });
+  }
   const { positionId, stopPrice } = req.body;
   
   if (!positionId || !stopPrice) {
@@ -434,7 +489,15 @@ app.post('/api/orders/stop-loss', checkApiKey, asyncHandler(async (req, res) => 
 
 // История позиций по ID
 app.get('/api/history/positions/:positionId', checkApiKey, asyncHandler(async (req, res) => {
-  const history = await manager.client.getPositionHistory(req.params.positionId);
+  const activeManager = manager;
+  if (activeManager.restrictedAccountId) {
+    const position = await activeManager.client.getPosition(req.params.positionId);
+    if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена.' });
+    if (position?.trader !== activeManager.restrictedAccountId) {
+      return res.status(403).json({ message: 'Позиция не принадлежит разрешённому счёту.' });
+    }
+  }
+  const history = await activeManager.client.getPositionHistory(req.params.positionId);
   res.json(history);
 }));
 

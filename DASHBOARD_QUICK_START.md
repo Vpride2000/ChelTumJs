@@ -7,6 +7,7 @@
 Create `.env` file in project root:
 ```bash
 UPSCALE_API_KEY=your_api_key_here
+UPSCALE_API_KEY2=optional_second_api_key
 PORT=3000
 ```
 
@@ -72,6 +73,14 @@ are not restricted to demo accounts; do not use a key with live-account access.
 Requests can be collapsed individually and permanently deleted from site history.
 
 ### Account Summary (Top)
+- **Ключ UPSCALE** — UPSCALE 1 uses the first account returned for that key.
+  UPSCALE 2 only uses account
+  `9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2`; startup fails if it is unavailable.
+  `GET /api/accounts` remains available while work is enabled and returns
+  account groups or an error for each configured key.
+  Signal execution still requires that account to be an active API-enabled demo
+  account. For UPSCALE 2, the unscoped open-position, arbitrary-order and
+  stop-loss endpoints are disabled; account-scoped signal execution remains available.
 - **Баланс** - Your account balance
 - **Результат PnL** - Profit/Loss (green = profit, red = loss)
 - **Коэффициент риска** - Risk ratio percentage
@@ -85,6 +94,9 @@ Requests can be collapsed individually and permanently deleted from site history
   - **🛑 Stop Loss** - Set stop-loss price
   - **✕ Закрыть** - Close position immediately
 - **Закрыть все** - Close all positions at once (⚠️ irreversible)
+
+Closed order history is cleared when work stops. After selecting a key and
+starting work, history is loaded for that key's active account.
 
 ### Hidden submission forms
 The open-position and create-order forms are hidden, but their code and server

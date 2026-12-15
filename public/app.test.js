@@ -86,6 +86,7 @@ test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('id="accountControls"') < html.indexOf('<details class="card signal-settings"'));
   assert.match(html, /<section class="card summary-card">\s*<div class="account-switcher">[\s\S]*?id="accountKey"[\s\S]*?<\/div>\s*<fieldset id="accountControls" class="account-summary-controls" disabled>\s*<div class="account-summary-header">\s*<h2>Аккаунт<\/h2>\s*<button class="btn btn-primary btn-compact" onclick="refreshData\(\)">🔄 Обновить<\/button>/);
+  assert.doesNotMatch(html, /id="accountsList"|Доступные счета UPSCALE/);
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
@@ -491,6 +492,88 @@ test('history from an old work session cannot overwrite a restarted session', as
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID:/);
 });
 
+test('stopping clears history and switching keys loads the new account from page one', async () => {
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList',
+    'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
+  ].map(id => [id, { innerHTML: '', textContent: '', classList: { add() {}, remove() {} } }]));
+  elements.accountKey = { value: '1', disabled: false };
+  const requests = [];
+  let activeKey = '1';
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+      querySelector() { return {}; },
+    },
+    fetch: async (url, options) => {
+      requests.push({ url, body: options.body });
+      if (url === '/api/account-keys/active') {
+        activeKey = JSON.parse(options.body).keyId;
+        return { ok: true, json: async () => ({ selected: activeKey }) };
+      }
+      if (url.startsWith('/api/orders/history')) {
+        return { ok: true, json: async () => ({
+          data: [{ status: activeKey === '1' ? 'canceled' : 'executed' }], totalCount: 21,
+        }) };
+      }
+      return { ok: true, json: async () => url === '/api/positions' || url === '/api/orders' ? [] : {} };
+    },
+  };
+  await loadApp(context);
+  runInNewContext("accountKeys = [{ id: '1', label: 'UPSCALE 1' }, { id: '2', label: 'UPSCALE 2' }]; selectedAccountKeyId = '1'; loadAutoApproval = () => {};", context);
+  await context.loadClosedOrders(20);
+  assert.match(elements.closedOrdersList.innerHTML, /Отменён/);
+  assert.equal(elements.closedOrdersCount.textContent, '21–21 из 21');
+  await context.setWorkEnabled({ checked: false });
+  assert.match(elements.closedOrdersList.innerHTML, /Включите работу/);
+  assert.equal(elements.closedOrdersCount.textContent, '');
+  assert.equal(elements.closedOrdersPrev.disabled, true);
+  assert.equal(elements.closedOrdersNext.disabled, true);
+  elements.accountKey.value = '2';
+  await context.setAccountKey(elements.accountKey);
+  assert.match(elements.closedOrdersList.innerHTML, /Включите работу/);
+  await context.setWorkEnabled({ checked: true });
+  assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
+  assert.doesNotMatch(elements.closedOrdersList.innerHTML, /Отменён/);
+  assert.equal(requests.filter(item => item.url.startsWith('/api/orders/history')).at(-1).url, '/api/orders/history?offset=0');
+});
+
+test('a stopped refresh cannot block history loading for a restarted session', async () => {
+  const elements = Object.fromEntries([
+    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList',
+    'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
+  ].map(id => [id, { innerHTML: '', textContent: '', classList: { add() {}, remove() {} } }]));
+  let release;
+  let summaryCalls = 0;
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+      querySelector() { return {}; },
+    },
+    fetch: async url => {
+      if (url === '/api/account-summary' && ++summaryCalls === 1) {
+        await new Promise(resolve => { release = resolve; });
+      }
+      return { ok: true, json: async () => url.startsWith('/api/orders/history')
+        ? { data: [{ status: 'executed' }], totalCount: 1 }
+        : url === '/api/positions' || url === '/api/orders' ? [] : {} };
+    },
+  };
+  await loadApp(context);
+  runInNewContext('loadAutoApproval = () => {}', context);
+  const oldRefresh = context.refreshData();
+  await context.setWorkEnabled({ checked: false });
+  await context.setWorkEnabled({ checked: true });
+  assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
+  release();
+  await oldRefresh;
+  assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
+});
+
 test('refresh displays positions and orders before requesting account markets', async () => {
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
@@ -602,7 +685,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
   const button = {};
   const elements = Object.fromEntries([
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
-    'connectionStatus', 'statusText', 'accountControls', 'workControls',
+    'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const context = {
     document: {
