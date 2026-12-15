@@ -170,13 +170,13 @@
                 </p>
             </details>
 
-            <section class="card">
-                <h2>Заявки из Telegram</h2>
+            <details class="card signal-settings" aria-labelledby="signalsTitle">
+                <summary><h2 id="signalsTitle">Заявки из Telegram</h2></summary>
                 <p>Внимание: сайт не защищён авторизацией. Любой посетитель может отправить ордер на демо-счёт. Другие торговые API не ограничены демо-счётом.</p>
                 <p>Отправка заявок доступна только при включённой настройке SIGNAL_DEMO_EXECUTION_ENABLED на сервере.</p>
                 <button class="btn btn-primary" type="button" onclick="loadSignals()">Обновить заявки</button>
                 <div id="signalsList"><p class="empty-state">Загрузка заявок...</p></div>
-            </section>
+            </details>
 
             <fieldset id="workControls" class="work-controls" disabled>
             <!-- Positions Section -->

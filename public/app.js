@@ -5,6 +5,7 @@ let workGeneration = 0;
 let autoApprovalGeneration = 0;
 let autoApprovalUpdating = false;
 let signalItems = [];
+let signalsLoadGeneration = 0;
 let closedOrdersOffset = 0;
 let closedOrdersTotal = 0;
 let closedOrdersLoadingGeneration = null;
@@ -185,11 +186,24 @@ function renderSignals() {
 
 async function loadSignals() {
   if (!document.getElementById('signalsList')) return;
+  const generation = ++signalsLoadGeneration;
   try {
-    signalItems = await api.get('/signals');
+    const state = await api.get('/signals');
+    if (generation !== signalsLoadGeneration) return;
+    if (!state || !Array.isArray(state.items) || !['1', '2'].includes(state.keyId)) {
+      throw new Error('Сервер вернул некорректную историю заявок.');
+    }
+    if (selectedAccountKeyId !== null && state.keyId !== selectedAccountKeyId) {
+      signalItems = [];
+      signalCalculations.clear();
+      throw new Error('Ключ изменён в другой вкладке. Обновите страницу.');
+    }
+    signalItems = state.items;
     renderSignals();
   } catch (error) {
-    document.getElementById('signalsList').textContent = `Не удалось загрузить заявки: ${error.message}`;
+    if (generation === signalsLoadGeneration) {
+      document.getElementById('signalsList').textContent = `Не удалось загрузить заявки: ${error.message}`;
+    }
   }
 }
 
@@ -342,6 +356,11 @@ async function setAccountKey(selector) {
     }
     selectedAccountKeyId = result.selected;
     selector.value = selectedAccountKeyId;
+    ++signalsLoadGeneration;
+    signalItems = [];
+    signalCalculations.clear();
+    renderSignals();
+    await loadSignals();
     const account = accountKeys.find(item => item.id === selectedAccountKeyId);
     showToast(`Выбран ${account.label}. Включите работу для подключения.`);
   } catch (error) {
@@ -895,10 +914,9 @@ document.addEventListener('DOMContentLoaded', () => {
   autoCheckbox.addEventListener('change', () => setAutoApproval(autoCheckbox));
   const accountKeySelector = document.getElementById('accountKey');
   accountKeySelector.addEventListener('change', () => setAccountKey(accountKeySelector));
-  loadAccountKeys();
+  Promise.resolve(loadAccountKeys()).then(loadSignals);
   loadTelegramStatus();
   loadAutoApproval();
-  loadSignals();
   loadAutoApproval();
   
   // Auto-refresh positions every 30 seconds

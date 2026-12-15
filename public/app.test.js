@@ -124,12 +124,13 @@ test('trading forms are hidden but retain their BTC/USD handlers', async () => {
 test('UPSCALE account selector lists configured accounts and restores selection on failure', async () => {
   const selector = { innerHTML: '', value: '', disabled: true };
   const toast = { textContent: '' };
+  const signalsList = { innerHTML: '' };
   const requests = [];
   let failSwitch = false;
   const context = {
     document: {
       addEventListener() {},
-      getElementById(id) { return id === 'accountKey' ? selector : toast; },
+      getElementById(id) { return id === 'accountKey' ? selector : id === 'signalsList' ? signalsList : toast; },
     },
     fetch: async (url, options) => {
       requests.push({ url, method: options.method, body: options.body });
@@ -137,6 +138,7 @@ test('UPSCALE account selector lists configured accounts and restores selection 
         if (failSwitch) return { ok: false, status: 409, json: async () => ({ message: 'Остановите работу.' }) };
         return { ok: true, json: async () => ({ selected: JSON.parse(options.body).keyId }) };
       }
+      if (url === '/api/signals') return { ok: true, json: async () => ({ keyId: '2', items: [] }) };
       return { ok: true, json: async () => ({
         accounts: [{ id: '1', label: 'UPSCALE 1' }, { id: '2', label: 'UPSCALE 2' }],
         selected: '1',
@@ -195,6 +197,8 @@ test('Telegram disable checkbox reads and saves bot status while trading is stop
 });
 
 test('Telegram requests can be collapsed and deleted from site history', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /<details class="card signal-settings" aria-labelledby="signalsTitle">\s*<summary><h2 id="signalsTitle">Заявки из Telegram<\/h2><\/summary>/);
   const id = '0123456789abcdef01234567';
   const list = {
     innerHTML: '',
@@ -215,10 +219,10 @@ test('Telegram requests can be collapsed and deleted from site history', async (
     fetch: async (url, options) => {
       requests.push({ url, method: options.method });
       if (options.method === 'DELETE') return { ok: true, json: async () => ({ deleted: true }) };
-      return { ok: true, json: async () => [{
+      return { ok: true, json: async () => ({ keyId: '1', items: [{
         id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
         expiresAt: 1700086400000, entry: '100000', stop: '90000', status: 'pending',
-      }] };
+      }] }) };
     },
   };
   await loadApp(context, { enabled: false });
@@ -236,6 +240,48 @@ test('Telegram requests can be collapsed and deleted from site history', async (
   assert.equal(requests[2].url, `/api/signals/${id}`);
   assert.match(list.innerHTML, /Заявок пока нет/);
   assert.match(toast.textContent, /Статус: Заявка удалена\./);
+});
+
+test('switching keys replaces Telegram history and ignores a late previous response', async () => {
+  const selector = { innerHTML: '', value: '', disabled: true };
+  const list = { innerHTML: '', textContent: '' };
+  const toast = { textContent: '' };
+  let key = '1';
+  let release;
+  const signal = (id, status) => ({
+    id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
+    expiresAt: 1700086400000, entry: '100', stop: '90', status,
+  });
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'accountKey' ? selector : id === 'signalsList' ? list : toast; },
+    },
+    fetch: async (url, options) => {
+      if (url === '/api/account-keys') return { ok: true, json: async () => ({
+        accounts: [{ id: '1', label: 'UPSCALE 1' }, { id: '2', label: 'UPSCALE 2' }], selected: key,
+      }) };
+      if (options.method === 'POST') {
+        key = JSON.parse(options.body).keyId;
+        return { ok: true, json: async () => ({ selected: key }) };
+      }
+      const current = key;
+      if (current === '1') await new Promise(resolve => { release = resolve; });
+      return { ok: true, json: async () => ({
+        keyId: current, items: [signal(current.repeat(24), current === '1' ? 'rejected' : 'submitted')],
+      }) };
+    },
+  };
+  await loadApp(context, { enabled: false });
+  await context.loadAccountKeys();
+  const old = context.loadSignals();
+  selector.value = '2';
+  await context.setAccountKey(selector);
+  assert.match(list.innerHTML, /Ордер отправлен/);
+  release();
+  await old;
+  assert.match(list.innerHTML, /Ордер отправлен/);
+  assert.doesNotMatch(list.innerHTML, /Отклонена/);
 });
 
 test('Telegram request requires a fresh calculation before sending a demo order', async () => {
@@ -264,11 +310,11 @@ test('Telegram request requires a fresh calculation before sending a demo order'
         status = 'submitted';
         return { ok: true, json: async () => ({ status, orderId: 'order-1', orderStatus: 'executed' }) };
       }
-      return { ok: true, json: async () => [{
+      return { ok: true, json: async () => ({ keyId: '1', items: [{
         id, direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', signalTime: 1700000000000,
         expiresAt: 1700086400000, entry: '100000', stop: '90000', status,
         ...(status === 'submitted' ? calculation : {}),
-      }] };
+      }] }) };
     },
   };
   await loadApp(context, { enabled: false });

@@ -332,7 +332,7 @@ body {
     margin-top: 16px;
 }
 
-.signal-settings summary {
+.signal-settings > summary {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -341,25 +341,25 @@ body {
     list-style: none;
 }
 
-.signal-settings summary::-webkit-details-marker {
+.signal-settings > summary::-webkit-details-marker {
     display: none;
 }
 
-.signal-settings summary h2 {
+.signal-settings > summary h2 {
     margin: 0;
 }
 
-.signal-settings summary::after {
+.signal-settings > summary::after {
     content: "+";
     color: var(--primary-color);
     font-size: 24px;
 }
 
-.signal-settings[open] summary {
+.signal-settings[open] > summary {
     margin-bottom: 20px;
 }
 
-.signal-settings[open] summary::after {
+.signal-settings[open] > summary::after {
     content: "−";
 }
 

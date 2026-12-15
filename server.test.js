@@ -202,7 +202,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/accounts`)).status, 503);
   assert.equal((await fetch(`${base}/api/orders/history`)).status, 503);
   assert.equal(messages.filter(message => message.path).length, 0);
-  assert.ok((await (await fetch(`${base}/api/signals`)).json()).some(item => item.id === id));
+  assert.ok((await (await fetch(`${base}/api/signals`)).json()).items.some(item => item.id === id));
   assert.deepEqual(await (await fetch(`${base}/api/telegram/status`)).json(), { enabled: true });
   assert.equal((await fetch(`${base}/api/telegram/status`, {
     method: 'POST',
@@ -320,9 +320,9 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     leverage: '5000000000', stopTriggerPrice: '90000000000',
   });
   assert.equal((await approval()).status, 409);
-  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === id).balance, updated.balance);
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).items.find(item => item.id === id).balance, updated.balance);
   assert.equal((await fetch(`${base}/api/signals/${id}`, { method: 'DELETE' })).status, 409);
-  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === id).orderId, 'order-1');
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).items.find(item => item.id === id).orderId, 'order-1');
   child.send('fail-order');
   await waitForMessage(message => message.orderFailure);
   const uncertain = () => fetch(`${base}/api/signals/${secondId}/approve`, {
@@ -331,7 +331,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await uncertain()).status, 502);
   assert.equal((await uncertain()).status, 409);
   assert.equal((await fetch(`${base}/api/signals/${secondId}`, { method: 'DELETE' })).status, 409);
-  assert.equal((await (await fetch(`${base}/api/signals`)).json()).find(item => item.id === secondId).status, 'execution_unknown');
+  assert.equal((await (await fetch(`${base}/api/signals`)).json()).items.find(item => item.id === secondId).status, 'execution_unknown');
   assert.equal((await fetch(`${base}/api/positions`)).status, 200);
 
   const positionPath = '/positions/00000000-0000-4000-8000-000000000002';
@@ -418,11 +418,25 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await toggleAuto(true)).status, 200);
   assert.equal((await autoRequest(fallbackId, interrupted.ticket)).status, 403);
   assert.equal(botStore.getPending(fallbackId).id, fallbackId);
+  const olderUnconfirmed = botStore.create(456, {
+    direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp: Date.now(), entry: '108', stop: '90',
+  }).id;
   assert.equal((await fetch(`${base}/api/work/stop`, { method: 'POST' })).status, 200);
   assert.deepEqual(await (await fetch(`${base}/api/account-keys/active`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ keyId: '2' }),
   })).json(), { selected: '2' });
   assert.equal((await (await fetch(`${base}/api/account-keys`)).json()).selected, '2');
+  assert.equal(botStore.getSelectedAccountKey(), '2');
+  const secondId2 = botStore.create(456, {
+    direction: 'LONG', symbol: 'BTCUSDT', timeframe: '15m', timestamp: Date.now(), entry: '107', stop: '90',
+  }).id;
+  assert.equal(botStore.telegramDecision(secondId2, 456, 'confirm'), true);
+  const secondHistory = await (await fetch(`${base}/api/signals`)).json();
+  assert.equal(secondHistory.keyId, '2');
+  assert.ok(secondHistory.items.some(item => item.id === secondId2));
+  assert.ok(!secondHistory.items.some(item => item.id === fallbackId));
+  assert.equal((await fetch(`${base}/api/signals/${fallbackId}`, { method: 'DELETE' })).status, 409);
+  assert.equal((await fetch(`${base}/api/signals/${fallbackId}/reject`, { method: 'POST' })).status, 409);
   child.send('account-list:missing-target');
   await waitForMessage(message => message.accountListMode === 'missing-target');
   const missingTarget = await fetch(`${base}/api/work/start`, { method: 'POST' });
@@ -440,17 +454,24 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/orders/history?offset=0`)).status, 200);
   assert.ok(messages.some(message => message.path === `/orders/${target}/BTC/history` &&
     message.authorization === 'Bearer test-key-2'));
-  const secondCalculation = await (await fetch(`${base}/api/signals/${fallbackId}/calculation`)).json();
+  assert.equal((await fetch(`${base}/api/signals/${fallbackId}/calculation`)).status, 409);
+  assert.equal((await fetch(`${base}/api/signals/${fallbackId}/approve`, { method: 'POST' })).status, 409);
+  assert.equal((await toggleAuto(true)).status, 200);
+  const oldTicket = botStore.telegramConfirm(olderUnconfirmed, 456, Date.now(), botStore.getAutoApprovalToken()).token;
+  assert.ok(oldTicket);
+  assert.equal((await autoRequest(olderUnconfirmed, oldTicket)).status, 409);
+  assert.ok(botStore.getPending(olderUnconfirmed));
+  const secondCalculation = await (await fetch(`${base}/api/signals/${secondId2}/calculation`)).json();
   assert.equal(secondCalculation.accountId, target);
   child.send('real-account');
   await waitForMessage(message => message.real);
-  assert.equal((await fetch(`${base}/api/signals/${fallbackId}/calculation`)).status, 409);
+  assert.equal((await fetch(`${base}/api/signals/${secondId2}/calculation`)).status, 409);
   child.send('demo-account');
   await waitForMessage(message => message.demo);
   child.send('reset-order');
   await waitForMessage(message => message.orderReset);
   messages.length = 0;
-  const secondApproval = await fetch(`${base}/api/signals/${fallbackId}/approve`, {
+  const secondApproval = await fetch(`${base}/api/signals/${secondId2}/approve`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(secondCalculation),
   });
   assert.equal(secondApproval.status, 200);

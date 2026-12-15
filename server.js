@@ -31,7 +31,6 @@ let manager = null;
 let workController = null;
 let startAttempt = null;
 let autoApprovalToken = null;
-let selectedAccountKeyId = '1';
 const SECOND_KEY_ACCOUNT_ID = '9ad243fc-c3e3-42c8-a70e-17ecb41aa1d2';
 
 function getAccountKeys() {
@@ -39,6 +38,11 @@ function getAccountKeys() {
     { id: '1', label: 'UPSCALE 1', apiKey: process.env.UPSCALE_API_KEY },
     { id: '2', label: 'UPSCALE 2', apiKey: process.env.UPSCALE_API_KEY2, accountId: SECOND_KEY_ACCOUNT_ID },
   ].filter(account => account.apiKey);
+}
+
+if (!getAccountKeys().some(account => account.id === signals.getSelectedAccountKey())) {
+  console.warn('Выбранный ключ UPSCALE недоступен. Выбран UPSCALE 1.');
+  signals.setSelectedAccountKey('1');
 }
 
 function disableAutoApproval() {
@@ -79,7 +83,7 @@ app.get('/api/health', (req, res) => {
 
 app.get('/api/account-keys', (req, res) => {
   const accounts = getAccountKeys().map(({ id, label }) => ({ id, label }));
-  res.json({ accounts, selected: selectedAccountKeyId });
+  res.json({ accounts, selected: signals.getSelectedAccountKey() });
 });
 
 app.post('/api/account-keys/active', (req, res) => {
@@ -90,18 +94,19 @@ app.post('/api/account-keys/active', (req, res) => {
   if (!account) {
     return res.status(400).json({ message: 'Выберите доступный счёт UPSCALE.' });
   }
-  selectedAccountKeyId = account.id;
-  res.json({ selected: selectedAccountKeyId });
+  signals.setSelectedAccountKey(account.id);
+  res.json({ selected: account.id });
 });
 
 app.post('/api/work/start', asyncHandler(async (req, res) => {
   if (!manager && !startAttempt) {
     const controller = new AbortController();
-    const account = getAccountKeys().find(item => item.id === selectedAccountKeyId);
+    const account = getAccountKeys().find(item => item.id === signals.getSelectedAccountKey());
     if (!account) {
       return res.status(503).json({ message: 'Выбранный ключ UPSCALE недоступен.' });
     }
     const candidate = new TradeManager(account.apiKey, { signal: controller.signal });
+    candidate.keyId = account.id;
     candidate.restrictedAccountId = account.accountId || null;
     workController = controller;
     startAttempt = (async () => {
@@ -144,11 +149,12 @@ app.post('/api/work/stop', (req, res) => {
 });
 
 app.get('/api/signals', (req, res) => {
-  res.json(signals.list());
+  const keyId = signals.getSelectedAccountKey();
+  res.json({ keyId, items: signals.list(Date.now(), keyId) });
 });
 
 app.delete('/api/signals/:id', (req, res) => {
-  if (!signals.deleteVisible(req.params.id)) {
+  if (!signals.deleteVisible(req.params.id, signals.getSelectedAccountKey())) {
     return res.status(409).json({ message: 'Заявка недоступна или уже удалена.' });
   }
   res.json({ deleted: true });
@@ -236,8 +242,8 @@ async function signalCalculation(activeManager, signal) {
 
 app.get('/api/signals/:id/calculation', checkApiKey, asyncHandler(async (req, res) => {
   const signal = signals.getPending(req.params.id);
-  if (!signal) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   const activeManager = manager;
+  if (!signal || signal.keyId !== activeManager.keyId) return res.status(409).json({ message: 'Заявка недоступна для выбранного ключа или срок истёк.' });
   const calculation = await signalCalculation(activeManager, signal);
   if (manager !== activeManager) return res.status(409).json({ message: 'Работа остановлена. Расчёт отменён.' });
   if (!signals.getPending(req.params.id)) return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
@@ -254,10 +260,12 @@ async function executeSignal(id, expected, epoch = null) {
   if (process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true') {
     throw signalError('Исполнение заявок на демо-счёте не включено на сервере.', 403);
   }
-  const signal = signals.getPending(id);
-  if (!signal) throw signalError('Заявка недоступна или срок истёк.', 409);
   const activeManager = manager;
   if (!activeManager) throw signalError('Работа остановлена. Заявка доступна для ручного подтверждения.', 503);
+  const signal = signals.getPending(id);
+  if (!signal || signal.keyId !== activeManager.keyId) {
+    throw signalError('Заявка недоступна для выбранного ключа или срок истёк.', 409);
+  }
   const canceled = () => manager !== activeManager || (epoch !== null && epoch !== autoApprovalToken) ||
     process.env.SIGNAL_DEMO_EXECUTION_ENABLED !== 'true';
   let calculation;
@@ -324,7 +332,7 @@ app.post('/api/signals/:id/auto-approve', asyncHandler(async (req, res) => {
 }));
 
 app.post('/api/signals/:id/reject', (req, res) => {
-  if (!signals.decide(req.params.id, 'rejected', null)) {
+  if (!signals.decide(req.params.id, 'rejected', null, Date.now(), signals.getSelectedAccountKey())) {
     return res.status(409).json({ message: 'Заявка недоступна или срок истёк.' });
   }
   res.json({ status: 'rejected', orderCreated: false });
