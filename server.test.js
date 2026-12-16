@@ -457,10 +457,16 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal((await fetch(`${base}/api/signals/${fallbackId}/calculation`)).status, 409);
   assert.equal((await fetch(`${base}/api/signals/${fallbackId}/approve`, { method: 'POST' })).status, 409);
   assert.equal((await toggleAuto(true)).status, 200);
+  child.send('reset-order');
+  await waitForMessage(message => message.orderReset);
+  messages.length = 0;
   const oldTicket = botStore.telegramConfirm(olderUnconfirmed, 456, Date.now(), botStore.getAutoApprovalToken()).token;
   assert.ok(oldTicket);
-  assert.equal((await autoRequest(olderUnconfirmed, oldTicket)).status, 409);
-  assert.ok(botStore.getPending(olderUnconfirmed));
+  assert.equal(botStore.getPending(olderUnconfirmed).keyId, '2');
+  assert.equal((await autoRequest(olderUnconfirmed, oldTicket)).status, 200);
+  assert.equal((await waitForMessage(message => message.order)).order.accountId, target);
+  assert.ok(messages.some(message => message.path === '/orders' && message.authorization === 'Bearer test-key-2'));
+  assert.equal((await autoRequest(olderUnconfirmed, oldTicket)).status, 403);
   const secondCalculation = await (await fetch(`${base}/api/signals/${secondId2}/calculation`)).json();
   assert.equal(secondCalculation.accountId, target);
   child.send('real-account');
