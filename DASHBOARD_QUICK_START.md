@@ -61,11 +61,12 @@ You should see the trading dashboard with:
 ## 📊 Dashboard Features
 
 ### Telegram requests
-The **Заявки из Telegram** section is initially collapsed. Each signal is
-assigned to the selected key when the bot receives it, even while work is
-stopped. Changing keys changes the visible history without deleting it.
-Existing signals created before key assignment was introduced belong to
-UPSCALE 1. A signal can only be executed while its assigned key is selected.
+The **Заявки из Telegram** section is initially collapsed. A signal is
+assigned to the key selected on the site when the user confirms it in Telegram,
+not when the bot first receives it. Changing keys changes the visible history
+without deleting it. Signals confirmed before key assignment was introduced
+belong to UPSCALE 1. A signal can only be executed while its assigned key is
+selected.
 Confirm a valid signal in the bot, then open **Заявки из Telegram**. Enable
 **Начать работу** and choose **Рассчитать** to review the current balance,
 1% reserve, 5× leverage, estimated notional, signal prices and BTC/USD index.
