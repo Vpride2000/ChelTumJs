@@ -16,14 +16,6 @@
                     <span class="status error" id="connectionStatus">●</span>
                     <span id="statusText">Остановлено</span>
                     <label class="header-toggle">
-                        <input type="checkbox" id="workEnabled" autocomplete="off" aria-labelledby="workToggleTitle" aria-describedby="workToggleDescription">
-                        <span aria-hidden="true">Работа</span>
-                        <span class="header-tooltip" role="tooltip">
-                            <strong id="workToggleTitle">Начать работу</strong>
-                            <span id="workToggleDescription">Пока работа остановлена, запросы к UPSACEL не отправляются, а показанные данные не обновляются.</span>
-                        </span>
-                    </label>
-                    <label class="header-toggle">
                         <input type="checkbox" id="telegramDisabled" autocomplete="off" disabled aria-labelledby="telegramToggleTitle" aria-describedby="telegramToggleDescription">
                         <span aria-hidden="true">Откл. бота</span>
                         <span class="header-tooltip" role="tooltip">
@@ -51,11 +43,15 @@
                     <select id="accountKey" disabled aria-describedby="accountKeyHelp"></select>
                     <span id="accountKeyHelp">Остановите работу, чтобы переключить ключ. Для UPSCALE 1 используется первый счёт, для UPSCALE 2 — заданный счёт.</span>
                 </div>
-                <fieldset id="accountControls" class="account-summary-controls" disabled>
-                    <div class="account-summary-header">
-                        <h2>Аккаунт</h2>
-                        <button class="btn btn-primary btn-compact" onclick="refreshData()">🔄 Обновить</button>
+                <div class="account-summary-header">
+                    <h2>Аккаунт</h2>
+                    <div class="account-summary-actions">
+                        <button class="btn btn-primary btn-compact" type="button" id="workEnabled" title="Запустить или остановить работу">СТАРТ</button>
+                        <fieldset id="accountControls" class="account-summary-controls" disabled>
+                            <button class="btn btn-primary btn-compact" type="button" onclick="refreshData()">🔄 Обновить</button>
+                        </fieldset>
                     </div>
+                </div>
                     <div class="summary-grid">
                         <div class="summary-item">
                             <span class="label">Баланс</span>
@@ -71,10 +67,9 @@
                         </div>
                         <div class="summary-item">
                             <span class="label">Открытые позиции</span>
-                            <span class="value" id="positionCount">0</span>
+                            <span class="value" id="positionCount">-</span>
                         </div>
                     </div>
-                </fieldset>
             </section>
 
             <details class="card signal-settings" aria-labelledby="signalSettingsTitle">
@@ -183,7 +178,6 @@
             <section class="card">
                 <div class="section-header">
                     <h2>Открытые позиции</h2>
-                    <button class="btn btn-danger" onclick="closeAllPositions()">Закрыть все</button>
                 </div>
                 <div id="positionsList" class="positions-list">
                     <p class="empty-state">Нет открытых позиций</p>

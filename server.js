@@ -62,7 +62,7 @@ function checkApiKey(req, res, next) {
   if (!manager) {
     return res.status(503).json({
       error: 'SERVICE_UNAVAILABLE',
-      message: 'Работа остановлена. Включите «Начать работу».'
+      message: 'Работа остановлена. Нажмите «СТАРТ».'
     });
   }
   next();

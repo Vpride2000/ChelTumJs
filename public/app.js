@@ -28,7 +28,7 @@ const api = {
       endpoint === '/account-keys' || endpoint === '/account-keys/active' ||
       /^\/signals\/[0-9a-f]{24}(?:\/reject)?$/.test(endpoint);
     if (!workEnabled && endpoint !== '/work/start' && endpoint !== '/work/stop' && !localControlRequest) {
-      const error = new Error('Работа остановлена. Включите «Начать работу».');
+      const error = new Error('Работа остановлена. Нажмите «СТАРТ».');
       showToast(error.message, 'error');
       throw error;
     }
@@ -373,7 +373,7 @@ async function setAccountKey(selector) {
 // Refresh all data
 async function refreshData({ automatic = false } = {}) {
   if (!workEnabled) {
-    if (!automatic) showToast('Работа остановлена. Включите «Начать работу».', 'error');
+    if (!automatic) showToast('Работа остановлена. Нажмите «СТАРТ».', 'error');
     return;
   }
   if (refreshInProgressGeneration === workGeneration) return;
@@ -429,36 +429,42 @@ async function refreshData({ automatic = false } = {}) {
   }
 }
 
-async function setWorkEnabled(checkbox) {
+async function setWorkEnabled(button) {
   const accountControls = document.getElementById('accountControls');
   const controls = document.getElementById('workControls');
   const accountKeySelector = document.getElementById('accountKey');
   const generation = ++workGeneration;
-  checkbox.disabled = true;
+  button.disabled = true;
   if (accountKeySelector) accountKeySelector.disabled = true;
-  if (checkbox.checked) {
+  if (!workEnabled) {
     document.getElementById('statusText').textContent = 'Подключение...';
     try {
       await api.post('/work/start');
       workEnabled = true;
+      button.textContent = 'СТОП';
       accountControls.disabled = false;
       controls.disabled = false;
       renderSignals();
-      checkbox.disabled = false;
+      button.disabled = false;
       await loadAutoApproval();
       await refreshData({ automatic: true });
     } catch (error) {
-      checkbox.checked = false;
+      button.textContent = 'СТАРТ';
       accountControls.disabled = true;
       controls.disabled = true;
       if (accountKeySelector) accountKeySelector.disabled = accountKeys.length < 2;
       document.getElementById('connectionStatus').classList.add('error');
       document.getElementById('statusText').textContent = 'Остановлено';
     } finally {
-      if (generation === workGeneration) checkbox.disabled = false;
+      if (generation === workGeneration) button.disabled = false;
     }
   } else {
     workEnabled = false;
+    button.textContent = 'СТАРТ';
+    for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
+      document.getElementById(id).textContent = '-';
+    }
+    document.getElementById('pnl').className = 'value';
     closedOrdersOffset = 0;
     closedOrdersTotal = 0;
     document.getElementById('closedOrdersList').innerHTML = '<p class="empty-state">Включите работу для загрузки истории.</p>';
@@ -478,7 +484,7 @@ async function setWorkEnabled(checkbox) {
     } catch (error) {
       document.getElementById('statusText').textContent = 'Не удалось остановить сервер';
     } finally {
-      checkbox.disabled = false;
+      button.disabled = false;
     }
   }
 }
@@ -812,19 +818,6 @@ async function closePosition(positionId) {
   }
 }
 
-// Close all positions
-async function closeAllPositions() {
-  if (!confirm('Закрыть ВСЕ позиции? Это необратимо!')) return;
-  
-  try {
-    await api.post('/positions/close-all');
-    showToast('Все позиции закрыты', 'success');
-    refreshData();
-  } catch (error) {
-    // Error shown in api.request
-  }
-}
-
 // Place stop loss
 async function placeStopLoss(ticker) {
   const price = prompt(`Введите цену stop-loss для ${ticker}:`);
@@ -905,9 +898,8 @@ document.addEventListener('DOMContentLoaded', () => {
   // Form submissions
   document.getElementById('openPositionForm')?.addEventListener('submit', openPosition);
   document.getElementById('createOrderForm')?.addEventListener('submit', createOrder);
-  const checkbox = document.getElementById('workEnabled');
-  checkbox.checked = false;
-  checkbox.addEventListener('change', () => setWorkEnabled(checkbox));
+  const workButton = document.getElementById('workEnabled');
+  workButton.addEventListener('click', () => setWorkEnabled(workButton));
   const telegramCheckbox = document.getElementById('telegramDisabled');
   telegramCheckbox.addEventListener('change', () => setTelegramDisabled(telegramCheckbox));
   const autoCheckbox = document.getElementById('autoApproval');

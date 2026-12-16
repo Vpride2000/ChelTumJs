@@ -29,18 +29,15 @@ test('message panel keeps errors and statuses until cleared', async () => {
   assert.equal(log.textContent, '');
 });
 
-test('work and Telegram checkboxes are in the header with accessible tooltips', async () => {
+test('Telegram checkboxes remain in the header with accessible tooltips', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0];
   assert.ok(header);
-  assert.match(header, /id="workEnabled"[^>]*aria-labelledby="workToggleTitle"[^>]*aria-describedby="workToggleDescription"/);
   assert.match(header, /id="telegramDisabled"[^>]*disabled[^>]*aria-labelledby="telegramToggleTitle"[^>]*aria-describedby="telegramToggleDescription"/);
   assert.match(header, /id="autoApproval"[^>]*disabled[^>]*aria-labelledby="autoApprovalTitle"[^>]*aria-describedby="autoApprovalDescription"/);
-  assert.match(header, /<span aria-hidden="true">Работа<\/span>/);
   assert.match(header, /<span aria-hidden="true">Откл\. бота<\/span>/);
-  assert.match(header, /id="workToggleTitle">Начать работу/);
   assert.match(header, /id="telegramToggleTitle">Отключить чат-бот/);
-  assert.match(header, /id="workToggleDescription">Пока работа остановлена/);
+  assert.doesNotMatch(header, /id="workEnabled"/);
   assert.match(header, /id="telegramToggleDescription">Когда переключатель включён/);
   assert.equal((html.match(/id="workEnabled"/g) || []).length, 1);
   assert.equal((html.match(/id="telegramDisabled"/g) || []).length, 1);
@@ -85,9 +82,10 @@ test('auto approval checkbox reads server state and requires confirmation to ena
 test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   assert.ok(html.indexOf('id="accountControls"') < html.indexOf('<details class="card signal-settings"'));
-  assert.match(html, /<section class="card summary-card">\s*<div class="account-switcher">[\s\S]*?id="accountKey"[\s\S]*?<\/div>\s*<fieldset id="accountControls" class="account-summary-controls" disabled>\s*<div class="account-summary-header">\s*<h2>Аккаунт<\/h2>\s*<button class="btn btn-primary btn-compact" onclick="refreshData\(\)">🔄 Обновить<\/button>/);
+  assert.match(html, /<h2>Аккаунт<\/h2>\s*<div class="account-summary-actions">\s*<button class="btn btn-primary btn-compact" type="button" id="workEnabled"[^>]*>СТАРТ<\/button>\s*<fieldset id="accountControls" class="account-summary-controls" disabled>\s*<button class="btn btn-primary btn-compact" type="button" onclick="refreshData\(\)">🔄 Обновить<\/button>/);
   assert.doesNotMatch(html, /id="accountsList"|Доступные счета UPSCALE/);
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
+  assert.doesNotMatch(html, /onclick="closeAllPositions\(\)"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
   assert.match(html, /id="telegramDisabled"/);
@@ -572,7 +570,7 @@ test('stopping clears history and switching keys loads the new account from page
   await context.loadClosedOrders(20);
   assert.match(elements.closedOrdersList.innerHTML, /Отменён/);
   assert.equal(elements.closedOrdersCount.textContent, '21–21 из 21');
-  await context.setWorkEnabled({ checked: false });
+  await context.setWorkEnabled({});
   assert.match(elements.closedOrdersList.innerHTML, /Включите работу/);
   assert.equal(elements.closedOrdersCount.textContent, '');
   assert.equal(elements.closedOrdersPrev.disabled, true);
@@ -580,7 +578,7 @@ test('stopping clears history and switching keys loads the new account from page
   elements.accountKey.value = '2';
   await context.setAccountKey(elements.accountKey);
   assert.match(elements.closedOrdersList.innerHTML, /Включите работу/);
-  await context.setWorkEnabled({ checked: true });
+  await context.setWorkEnabled({});
   assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /Отменён/);
   assert.equal(requests.filter(item => item.url.startsWith('/api/orders/history')).at(-1).url, '/api/orders/history?offset=0');
@@ -612,8 +610,8 @@ test('a stopped refresh cannot block history loading for a restarted session', a
   await loadApp(context);
   runInNewContext('loadAutoApproval = () => {}', context);
   const oldRefresh = context.refreshData();
-  await context.setWorkEnabled({ checked: false });
-  await context.setWorkEnabled({ checked: true });
+  await context.setWorkEnabled({});
+  await context.setWorkEnabled({});
   assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
   release();
   await oldRefresh;
@@ -676,8 +674,12 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
     'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
-  const checkbox = { checked: false, addEventListener() {} };
-  elements.workEnabled = checkbox;
+  let onWorkClick;
+  const workButton = { textContent: 'СТАРТ', addEventListener(event, callback) {
+    assert.equal(event, 'click');
+    onWorkClick = callback;
+  } };
+  elements.workEnabled = workButton;
   elements.telegramDisabled = { checked: false, disabled: true, addEventListener() {} };
   elements.autoApproval = { checked: false, disabled: true, addEventListener() {} };
   elements.accountKey = { value: '1', disabled: true, addEventListener() {} };
@@ -704,9 +706,9 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   assert.deepEqual(timers.map(timer => timer.delay), [30000]);
   await timers[0].callback();
   assert.deepEqual(requests, []);
-  checkbox.checked = true;
-  const activation = context.setWorkEnabled(checkbox);
+  const activation = onWorkClick();
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(workButton.textContent, 'СТОП');
   assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
   await timers[0].callback();
   assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
@@ -716,8 +718,9 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   assert.equal(elements.statusText.textContent, 'Connected ✓');
   assert.equal(elements.accountControls.disabled, false);
   assert.equal(button.disabled, false);
-  checkbox.checked = false;
-  await context.setWorkEnabled(checkbox);
+  await onWorkClick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(workButton.textContent, 'СТАРТ');
   assert.equal(elements.accountControls.disabled, true);
   assert.equal(elements.workControls.disabled, true);
   assert.equal(elements.statusText.textContent, 'Остановлено');
@@ -743,16 +746,26 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
     fetch: async (url) => {
       requests.push(url);
       if (url === '/api/account-summary') await new Promise(resolve => { release = resolve; });
-      return { ok: true, json: async () => ({}) };
+      return { ok: true, json: async () => url === '/api/account-summary'
+        ? { balance: '200', pnl: '20', riskRatio: '0.5', positionCount: 2 } : {} };
     },
   };
   await loadApp(context);
   runInNewContext('loadAutoApproval = () => {}', context);
+  context.updateSummary({ balance: '100', pnl: '-10', riskRatio: '0.2', positionCount: 1 });
+  assert.match(elements.pnl.className, /negative/);
   const refresh = context.refreshData();
-  const checkbox = { checked: false };
-  await context.setWorkEnabled(checkbox);
+  const workButton = {};
+  await context.setWorkEnabled(workButton);
+  for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
+    assert.equal(elements[id].textContent, '-');
+  }
+  assert.equal(elements.pnl.className, 'value');
   release();
   await refresh;
+  for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
+    assert.equal(elements[id].textContent, '-');
+  }
   assert.deepEqual(requests, ['/api/account-summary', '/api/work/stop']);
   assert.equal(elements.statusText.textContent, 'Остановлено');
   assert.equal(elements.accountControls.disabled, true);
@@ -782,11 +795,11 @@ test('failed activation leaves work and controls disabled', async () => {
     },
   };
   await loadApp(context, { enabled: false });
-  const checkbox = { checked: true };
-  await context.setWorkEnabled(checkbox);
+  const workButton = {};
+  await context.setWorkEnabled(workButton);
   assert.deepEqual(requests, ['/api/work/start']);
-  assert.equal(checkbox.checked, false);
-  assert.equal(checkbox.disabled, false);
+  assert.equal(workButton.textContent, 'СТАРТ');
+  assert.equal(workButton.disabled, false);
   assert.equal(elements.accountControls.disabled, true);
   assert.equal(elements.workControls.disabled, true);
   assert.match(elements.toast.textContent, /Ошибка: Unavailable/);

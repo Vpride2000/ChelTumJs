@@ -44,11 +44,11 @@ Open your browser and navigate to:
 http://localhost:3000
 ```
 
-Check **Начать работу** to connect to UPSACEL and load the dashboard. It starts
-unchecked after a page load or server restart. Uncheck it to stop dashboard API
-requests; this stops the server session for all dashboard tabs. Requests already
-sent may have reached UPSACEL and cannot necessarily be undone. Other programs
-using the same API key are not controlled by this checkbox.
+Click **СТАРТ** in the account section to connect to UPSACEL and load the dashboard.
+The button initially shows **СТАРТ** after a page load. Click **СТОП** to stop
+dashboard API requests; this stops the server session for all dashboard tabs.
+Requests already sent may have reached UPSACEL and cannot necessarily be undone.
+Other programs using the same API key are not controlled by this button.
 
 You should see the trading dashboard with:
 - Account balance and PnL
@@ -68,7 +68,7 @@ without deleting it. Signals confirmed before key assignment was introduced
 belong to UPSCALE 1. A signal can only be executed while its assigned key is
 selected.
 Confirm a valid signal in the bot, then open **Заявки из Telegram**. Enable
-**Начать работу** and choose **Рассчитать** to review the current balance,
+**СТАРТ** and choose **Рассчитать** to review the current balance,
 1% reserve, 5× leverage, estimated notional, signal prices and BTC/USD index.
 The reserve includes fees and other expenses, so actual margin may be lower.
 Confirming a calculated request sends a market order with stop-loss to the
@@ -92,6 +92,7 @@ Requests can be collapsed individually and permanently deleted from site history
 - **Коэффициент риска** - Risk ratio percentage
 - **Открытые позиции** - Number of active positions
 - **🔄 Обновить** - Manually refresh data
+- Account values are cleared when work stops.
 
 ### Open Positions
 - Shows all active trading positions
@@ -99,7 +100,6 @@ Requests can be collapsed individually and permanently deleted from site history
 - Quick actions:
   - **🛑 Stop Loss** - Set stop-loss price
   - **✕ Закрыть** - Close position immediately
-- **Закрыть все** - Close all positions at once (⚠️ irreversible)
 
 Closed order history is cleared when work stops. After selecting a key and
 starting work, history is loaded for that key's active account.
@@ -150,7 +150,6 @@ same API key also count against its rate limit.
 - Always set **Stop Loss** for positions
 - Watch **Коэффициент риска** (risk ratio)
 - Close positions if risk exceeds your limit
-- **Закрыть все** closes ALL positions immediately
 
 ### Position Sizing
 - Recommended: Use **Плечо** (leverage) carefully

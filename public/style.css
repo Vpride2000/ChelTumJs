@@ -264,11 +264,19 @@ body {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 12px;
+    margin-bottom: 10px;
 }
 
 .account-summary-header h2 {
     margin: 0;
+}
+
+.account-summary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
 }
 
 .btn-compact {
