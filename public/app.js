@@ -168,6 +168,7 @@ function renderSignals() {
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
       <p>Расчёт: риск при стопе (1% баланса): ${amount(calculation?.risk)} USD; дистанция ТВХ–SL: ${amount(calculation?.stopDistance)} USD; объём позиции: ${amount(calculation?.baseSize)} BTC; номинал: ${amount(calculation?.notional)} USD; требуемая маржа при плече 5×: ${amount(calculation?.margin)} USD.</p>
+      ${calculation?.takeProfitPrice ? `<p>Take Profit (2× дистанция SL от ТВХ): ${amount(calculation.takeProfitPrice)} USD.</p>` : ''}
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
       баланс: ${amount(calculation?.balance)}</p>
       ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
@@ -220,7 +221,7 @@ async function calculateSignal(id) {
 
 async function approveSignal(id) {
   const calculation = signalCalculations.get(id);
-  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить убыток.`)) return;
+  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом и Take Profit ${fp9Decimal(parseFp9(calculation.takeProfitPrice))} на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить результат.`)) return;
   try {
     const result = await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, marketId: calculation.marketId, balance: calculation.balance });
     signalCalculations.delete(id);

@@ -292,6 +292,7 @@ test('Telegram request requires a fresh calculation before sending a demo order'
     accountId: 'account', marketId: 'market', balance: '10000000000000',
     risk: '100000000000', stopDistance: '10000000000000', baseSize: '10000000',
     margin: '200000000000', notional: '1000000000000', leverage: '5000000000',
+    takeProfitPrice: '120000000000',
     marketPrice: '100000000000000', marketTicker: 'BTC/USDT',
   };
   const context = {
@@ -327,6 +328,7 @@ test('Telegram request requires a fresh calculation before sending a demo order'
   assert.match(list.innerHTML, /объём позиции: 0\.01 BTC/);
   assert.match(list.innerHTML, /номинал: 1000 USD/);
   assert.match(list.innerHTML, /требуемая маржа при плече 5×: 200 USD/);
+  assert.match(list.innerHTML, /Take Profit \(2× дистанция SL от ТВХ\): 120 USD/);
   assert.match(list.innerHTML, /Индексная цена рынка BTC\/USDT/);
   assert.doesNotMatch(list.innerHTML, /disabled>Отправить на демо-счёт/);
   await context.approveSignal(id);
