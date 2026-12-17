@@ -87,6 +87,10 @@ test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   assert.doesNotMatch(html, /id="(?:ticker|orderTicker)"/);
   assert.doesNotMatch(html, /onclick="closeAllPositions\(\)"/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
+  const positionsCard = html.match(/<h2>Открытые позиции<\/h2>[\s\S]*?<\/section>/)?.[0];
+  assert.ok(positionsCard);
+  assert.match(positionsCard, /id="positionsList"[\s\S]*?<h3 class="orders-heading">Активные ордеры<\/h3>[\s\S]*?id="ordersList"/);
+  assert.doesNotMatch(html, /<section class="card">\s*<h2>Активные ордеры<\/h2>/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
   assert.match(html, /id="telegramDisabled"/);
   assert.match(html, /Отключить чат-бот/);
@@ -292,6 +296,7 @@ test('Telegram request requires a fresh calculation before sending a demo order'
     accountId: 'account', marketId: 'market', balance: '10000000000000',
     risk: '100000000000', stopDistance: '10000000000000', baseSize: '10000000',
     margin: '200000000000', notional: '1000000000000', leverage: '5000000000',
+    takeProfitPrice: '120000000000',
     marketPrice: '100000000000000', marketTicker: 'BTC/USDT',
   };
   const context = {
@@ -322,11 +327,12 @@ test('Telegram request requires a fresh calculation before sending a demo order'
   assert.match(list.innerHTML, /ТВХ \(ориентир\): 100000; SL: 90000/);
   runInNewContext('workEnabled = true', context);
   await context.calculateSignal(id);
-  assert.match(list.innerHTML, /риск при стопе \(1% баланса\): 100 USD/);
-  assert.match(list.innerHTML, /дистанция ТВХ–SL: 10000 USD/);
+  assert.match(list.innerHTML, /риск при стопе \(1% баланса\): \$100\.00/);
+  assert.match(list.innerHTML, /дистанция ТВХ–SL: \$10,000\.00/);
   assert.match(list.innerHTML, /объём позиции: 0\.01 BTC/);
-  assert.match(list.innerHTML, /номинал: 1000 USD/);
-  assert.match(list.innerHTML, /требуемая маржа при плече 5×: 200 USD/);
+  assert.match(list.innerHTML, /номинал: \$1,000\.00/);
+  assert.match(list.innerHTML, /требуемая маржа при плече 5×: \$200\.00/);
+  assert.match(list.innerHTML, /Take Profit \(2× дистанция SL от ТВХ\): \$120\.00/);
   assert.match(list.innerHTML, /Индексная цена рынка BTC\/USDT/);
   assert.doesNotMatch(list.innerHTML, /disabled>Отправить на демо-счёт/);
   await context.approveSignal(id);
@@ -385,13 +391,13 @@ test('positions show fp9 amounts and estimates from the account market snapshot'
   context.updatePositions([position], [market]);
   assert.match(list.innerHTML, /BTC\/USD/);
   assert.match(list.innerHTML, /Количество<\/span>\s*<span class="value">0\.5/);
-  assert.match(list.innerHTML, /Цена входа<\/span>\s*<span class="value">100,000\.00 USD/);
-  assert.match(list.innerHTML, /Индексная цена<\/span>\s*<span class="value">110,000\.00 USD/);
-  assert.match(list.innerHTML, /5,000\.00 USD/);
+  assert.match(list.innerHTML, /Цена входа<\/span>\s*<span class="value">\$100,000\.00/);
+  assert.match(list.innerHTML, /Индексная цена<\/span>\s*<span class="value">\$110,000\.00/);
+  assert.match(list.innerHTML, /class="value positive">\$5,000\.00/);
   assert.match(list.innerHTML, /50\.00%/);
 
   context.updatePositions([{ ...position, direction: 'short' }], [market]);
-  assert.match(list.innerHTML, /-5,000\.00 USD/);
+  assert.match(list.innerHTML, /class="value negative">-\$5,000\.00/);
   assert.match(list.innerHTML, /-50\.00%/);
 
   context.updatePositions([{ ...position, size: '0', margin: '0' }], []);
@@ -401,7 +407,7 @@ test('positions show fp9 amounts and estimates from the account market snapshot'
   assert.doesNotMatch(list.innerHTML, /NaN|Infinity|undefined/);
 });
 
-test('orders show the correct amount units and fp9 trigger and limit prices', async () => {
+test('orders show only fp9 trigger price and status', async () => {
   const list = { innerHTML: '' };
   const context = {
     document: { addEventListener() {}, getElementById() { return list; } },
@@ -416,17 +422,15 @@ test('orders show the correct amount units and fp9 trigger and limit prices', as
   context.updateOrders([order], [market]);
   assert.match(list.innerHTML, /BTC\/USD/);
   assert.match(list.innerHTML, /stop_limit - long/);
-  assert.match(list.innerHTML, /Резерв \(валюта котировки\)<\/span>\s*<span class="value">125\.5/);
-  assert.match(list.innerHTML, /100,000\.00 USD/);
-  assert.match(list.innerHTML, /101,000\.00 USD/);
+  assert.match(list.innerHTML, /Статус<\/span>\s*<span class="value">active/);
+  assert.match(list.innerHTML, /\$100,000\.00/);
+  assert.doesNotMatch(list.innerHTML, /125\.5|101,000\.00|Количество|Резерв|Лимитная цена/);
   assert.doesNotMatch(list.innerHTML, /Наполнено/);
 
   context.updateOrders([{ ...order, type: 'stop', positionId: 'position-id', amount: '500000000', triggerPrice: '0' }], [market]);
-  assert.match(list.innerHTML, /Количество \(базовый актив\)<\/span>\s*<span class="value">0\.5/);
+  assert.match(list.innerHTML, /Статус<\/span>\s*<span class="value">active/);
   assert.match(list.innerHTML, /Цена срабатывания<\/span>\s*<span class="value">-/);
-
-  context.updateOrders([{ ...order, sizeMode: 'base', baseSize: '250000000' }], [market]);
-  assert.match(list.innerHTML, /Количество \(базовый актив\)<\/span>\s*<span class="value">0\.25/);
+  assert.doesNotMatch(list.innerHTML, /Количество|Резерв|Лимитная цена/);
 });
 
 test('closed BTC orders render final statuses, amounts and paginated history', async () => {
@@ -453,8 +457,8 @@ test('closed BTC orders render final statuses, amounts and paginated history', a
   assert.equal(await context.loadClosedOrders(), true);
   assert.match(elements.closedOrdersList.innerHTML, /Исполнен/);
   assert.match(elements.closedOrdersList.innerHTML, /Количество: 0\.5 BTC/);
-  assert.match(elements.closedOrdersList.innerHTML, /100,000\.00 USD/);
-  assert.match(elements.closedOrdersList.innerHTML, /-12\.5 USD/);
+  assert.match(elements.closedOrdersList.innerHTML, /\$100,000\.00/);
+  assert.match(elements.closedOrdersList.innerHTML, /class="negative">PnL: -\$12\.50/);
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /ID:/);
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /cancelOrder/);
   assert.equal(elements.closedOrdersCount.textContent, '1–20 из 21');
@@ -476,6 +480,25 @@ test('closed BTC orders render final statuses, amounts and paginated history', a
   assert.equal(elements.closedOrdersNext.disabled, true);
   runInNewContext('workEnabled = false', context);
   assert.equal(await context.loadClosedOrders(), false);
+});
+
+test('closed order PnL is red and dollar values use two decimal places', async () => {
+  const list = { innerHTML: '' };
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'closedOrdersList' ? list : {}; },
+    },
+  };
+  await loadApp(context);
+  context.renderClosedOrders([{
+    id: 'order-1', status: 'executed', type: 'take', direction: 'long',
+    amount: '500000000', indexPrice: '100000000000000', realizedPnl: '-12500000000',
+  }]);
+
+  assert.match(list.innerHTML, /\$100,000\.00/);
+  assert.match(list.innerHTML, /class="negative">PnL: -\$12\.50/);
+  assert.doesNotMatch(list.innerHTML, /USD|-12\.5 USD/);
 });
 
 test('closed trades group linked stop orders without displaying identifiers', async () => {
@@ -502,8 +525,8 @@ test('closed trades group linked stop orders without displaying identifiers', as
   assert.equal(await context.loadClosedOrders(), true);
   assert.equal((elements.closedOrdersList.innerHTML.match(/class="closed-order-item"/g) || []).length, 1);
   assert.match(elements.closedOrdersList.innerHTML, /Стоп-лосс · Исполнен/);
-  assert.match(elements.closedOrdersList.innerHTML, /SL 47,063\.00 USD/);
-  assert.match(elements.closedOrdersList.innerHTML, /PnL -100 USD/);
+  assert.match(elements.closedOrdersList.innerHTML, /SL \$47,063\.00/);
+  assert.match(elements.closedOrdersList.innerHTML, /class="negative">PnL -\$100\.00/);
   assert.doesNotMatch(elements.closedOrdersList.innerHTML, /entry-order-id|stop-order-id|position-id/);
 });
 
@@ -648,7 +671,7 @@ test('refresh displays positions and orders before requesting account markets', 
   await context.refreshData();
   assert.deepEqual(requests, ['/api/account-summary', '/api/positions', '/api/orders', '/api/markets', '/api/orders/history?offset=0']);
   assert.match(elements.positionsList.innerHTML, /BTC\/USD/);
-  assert.match(elements.positionsList.innerHTML, /2\.00 USD/);
+  assert.match(elements.positionsList.innerHTML, /\$2\.00/);
   assert.equal(button.disabled, false);
 
   context.fetch = async (url) => {

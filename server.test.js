@@ -132,6 +132,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
         return new Response(JSON.stringify({
           id: 'order-1', status: 'executed', trader: order.accountId,
           market: order.marketId, stopTriggerPrice: order.stopTriggerPrice,
+          takeTriggerPrice: order.takeTriggerPrice,
         }), {
           headers: { 'content-type': 'application/json' }
         });
@@ -267,6 +268,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
   assert.equal(calculation.baseSize, '10000000000');
   assert.equal(calculation.notional, '1000000000000');
   assert.equal(calculation.margin, '200000000000');
+  assert.equal(calculation.takeProfitPrice, '120000000000');
   assert.equal(calculation.marketPrice, '100000000000000');
   assert.equal(calculation.marketTicker, 'BTC/USDT');
   child.send('disable-execution');
@@ -318,6 +320,7 @@ test('dashboard contacts UPSACEL only after start and stops in-flight work', asy
     marketId: '00000000-0000-4000-8000-000000000004',
     type: 'market', direction: 'long', amount: updated.margin,
     leverage: '5000000000', stopTriggerPrice: '90000000000',
+    takeTriggerPrice: '120000000000',
   });
   assert.equal((await approval()).status, 409);
   assert.equal((await (await fetch(`${base}/api/signals`)).json()).items.find(item => item.id === id).balance, updated.balance);

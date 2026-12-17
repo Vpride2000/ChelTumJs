@@ -5,7 +5,7 @@ import dotenv from 'dotenv';
 import { TradeManager } from './lib/trade-manager.js';
 import { openSignalStore } from './lib/signal-store.js';
 import { UpscaleClient, toFp9 } from './lib/client.js';
-import { calculateStopRiskSizing } from './lib/risk-sizing.js';
+import { calculateStopRiskSizing, calculateTakeProfitPrice } from './lib/risk-sizing.js';
 import { randomBytes } from 'node:crypto';
 
 dotenv.config();
@@ -234,8 +234,14 @@ async function signalCalculation(activeManager, signal) {
     toFp9(signal.entry).toString(),
     toFp9(signal.stop).toString()
   );
+  const takeProfitPrice = calculateTakeProfitPrice(
+    toFp9(signal.entry).toString(),
+    toFp9(signal.stop).toString(),
+    signal.direction
+  );
   return {
     accountId, marketId: market.id, balance: balance.toString(), ...sizing,
+    takeProfitPrice,
     marketPrice: market.state.indexPrice, marketTicker: market.config.ticker,
   };
 }
@@ -301,6 +307,7 @@ async function executeSignal(id, expected, epoch = null) {
       amount: calculation.margin,
       leverage: calculation.leverage,
       stopTriggerPrice: stop.toString(),
+      takeTriggerPrice: calculation.takeProfitPrice,
     });
   } catch (error) {
     signals.finishExecution(id, 'execution_unknown', null, null, error.message);

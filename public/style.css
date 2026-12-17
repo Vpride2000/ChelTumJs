@@ -214,6 +214,12 @@ body {
     color: var(--text-primary);
 }
 
+.orders-heading {
+    margin: 24px 0 12px;
+    color: var(--text-primary);
+    font-size: 16px;
+}
+
 /* Summary Card */
 .summary-card {
     padding: 12px 24px;
@@ -317,6 +323,16 @@ body {
 }
 
 .summary-item .value.negative {
+    color: var(--danger-color);
+}
+
+.value.positive,
+.positive {
+    color: var(--success-color);
+}
+
+.value.negative,
+.negative {
     color: var(--danger-color);
 }
 

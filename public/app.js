@@ -114,6 +114,7 @@ function fp9Decimal(value) {
 
 function formatQuotedFp9(value, quoteAsset, maxDecimals = 9) {
   if (value === null) return '-';
+  if (quoteAsset === 'USD') return formatCurrency(fp9Decimal(value), 2);
   const formatted = new Intl.NumberFormat('en-US', {
     minimumFractionDigits: 2,
     maximumFractionDigits: maxDecimals
@@ -157,6 +158,7 @@ function renderSignals() {
     const calculation = ['approved', 'submitting', 'submitted', 'execution_unknown'].includes(item.status)
       ? item : signalCalculations.get(item.id);
     const amount = value => fp9Decimal(parseFp9(value)) ?? '—';
+    const dollars = value => formatQuotedFp9(parseFp9(value), 'USD');
     return `<details class="signal-request" data-signal-id="${validId ? item.id : ''}" ${expandedIds.has(item.id) ? 'open' : ''}>
       <summary>
         <h3>${escapeHtml(item.direction)} BTC/USD</h3>
@@ -167,10 +169,11 @@ function renderSignals() {
       <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
-      <p>Расчёт: риск при стопе (1% баланса): ${amount(calculation?.risk)} USD; дистанция ТВХ–SL: ${amount(calculation?.stopDistance)} USD; объём позиции: ${amount(calculation?.baseSize)} BTC; номинал: ${amount(calculation?.notional)} USD; требуемая маржа при плече 5×: ${amount(calculation?.margin)} USD.</p>
+      <p>Расчёт: риск при стопе (1% баланса): ${dollars(calculation?.risk)}; дистанция ТВХ–SL: ${dollars(calculation?.stopDistance)}; объём позиции: ${amount(calculation?.baseSize)} BTC; номинал: ${dollars(calculation?.notional)}; требуемая маржа при плече 5×: ${dollars(calculation?.margin)}.</p>
+      ${calculation?.takeProfitPrice ? `<p>Take Profit (2× дистанция SL от ТВХ): ${dollars(calculation.takeProfitPrice)}.</p>` : ''}
       <p>Счёт: ${escapeHtml(calculation?.accountId || 'не рассчитан')};
-      баланс: ${amount(calculation?.balance)}</p>
-      ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${amount(calculation.marketPrice)} USD</p>` : ''}
+      баланс: ${dollars(calculation?.balance)}</p>
+      ${calculation?.marketPrice ? `<p>Индексная цена рынка ${escapeHtml(calculation.marketTicker || 'BTC/USD')} на момент расчёта: ${dollars(calculation.marketPrice)}</p>` : ''}
       ${item.orderId ? `<p>ID ордера: ${escapeHtml(item.orderId)}; статус UPSACEL: ${escapeHtml(item.orderStatus)}</p>` : ''}
       ${item.status === 'submitting' || item.status === 'execution_unknown' ? '<p>Проверьте ордера на демо-счёте. Повторная отправка заблокирована.</p>' : ''}
       ${item.status === 'pending' && validId ? `
@@ -220,7 +223,7 @@ async function calculateSignal(id) {
 
 async function approveSignal(id) {
   const calculation = signalCalculations.get(id);
-  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить убыток.`)) return;
+  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом и Take Profit ${fp9Decimal(parseFp9(calculation.takeProfitPrice))} на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить результат.`)) return;
   try {
     const result = await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, marketId: calculation.marketId, balance: calculation.balance });
     signalCalculations.delete(id);
@@ -599,14 +602,6 @@ function updatePositions(positions, markets = []) {
 }
 
 // Update orders section
-function orderAmount(order) {
-  const closingOrder = ['stop', 'take', 'trailing_stop'].includes(order.type);
-  return {
-    baseAmount: closingOrder || order.sizeMode === 'base',
-    amount: parseFp9(!closingOrder && order.sizeMode === 'base' ? order.baseSize : order.amount),
-  };
-}
-
 function updateOrders(orders, markets = []) {
   const list = document.getElementById('ordersList');
   
@@ -618,9 +613,7 @@ function updateOrders(orders, markets = []) {
   list.innerHTML = orders.map(order => {
     const market = markets.find(item => item.id === order.market);
     const ticker = market?.config?.ticker || order.market || '-';
-    const { baseAmount, amount } = orderAmount(order);
     const triggerPrice = parseFp9(order.triggerPrice);
-    const limitPrice = parseFp9(order.limitPrice);
     return `
     <div class="order-item">
       <div class="order-header">
@@ -638,21 +631,21 @@ function updateOrders(orders, markets = []) {
           <span class="value">${escapeHtml(order.status || '-')}</span>
         </div>
         <div class="position-detail">
-          <span class="label">${baseAmount ? 'Количество (базовый актив)' : 'Резерв (валюта котировки)'}</span>
-          <span class="value">${fp9Decimal(amount) ?? '-'}</span>
-        </div>
-        <div class="position-detail">
           <span class="label">Цена срабатывания</span>
           <span class="value">${formatQuotedFp9(triggerPrice > 0n ? triggerPrice : null, market?.config?.quoteAsset)}</span>
-        </div>
-        <div class="position-detail">
-          <span class="label">Лимитная цена</span>
-          <span class="value">${formatQuotedFp9(limitPrice > 0n ? limitPrice : null, market?.config?.quoteAsset)}</span>
         </div>
       </div>
     </div>
   `;
   }).join('');
+}
+
+function orderAmount(order) {
+  const closingOrder = ['stop', 'take', 'trailing_stop'].includes(order.type);
+  return {
+    baseAmount: closingOrder || order.sizeMode === 'base',
+    amount: parseFp9(!closingOrder && order.sizeMode === 'base' ? order.baseSize : order.amount),
+  };
 }
 
 function renderClosedOrders(orders) {
@@ -687,7 +680,7 @@ function renderClosedOrders(orders) {
       <strong>${escapeHtml(label)} · ${escapeHtml(status || '-')}</strong>
       <span>${trigger === null ? '' : `SL ${formatQuotedFp9(trigger, 'USD')} · `}
       исполнение ${formatQuotedFp9(executionPrice, 'USD')} · объём ${fp9Decimal(amount) ?? '-'} BTC
-      · PnL ${pnl === null ? '-' : `${fp9Decimal(pnl)} USD`}</span>
+      · <span class="${pnl === null ? '' : pnl < 0n ? 'negative' : 'positive'}">PnL ${pnl === null ? '-' : formatQuotedFp9(pnl, 'USD')}</span></span>
       ${order.errorCode ? `<span>Ошибка: ${escapeHtml(order.errorCode)}</span>` : ''}
       ${order.reason ? `<span>Причина отмены: ${escapeHtml(order.reason)}</span>` : ''}
     </div>`;
@@ -697,7 +690,7 @@ function renderClosedOrders(orders) {
     const date = typeof order.createdAt === 'string' ? new Date(order.createdAt) : null;
     const created = date && !Number.isNaN(date.getTime()) ? date.toLocaleString('ru-RU') : '-';
     const price = formatQuotedFp9(parseFp9(order.indexPrice), 'USD');
-    const pnl = fp9Decimal(parseFp9(order.realizedPnl));
+    const pnl = parseFp9(order.realizedPnl);
     const status = Object.hasOwn(statuses, order.status) ? statuses[order.status] : order.status;
     const stopPrice = parseFp9(order.stopTriggerPrice);
     return `
@@ -707,10 +700,10 @@ function renderClosedOrders(orders) {
           <span>${escapeHtml(status || '-')} · ${escapeHtml(created)}</span>
         </div>
         <div class="closed-order-summary">
-          <span>${baseAmount ? 'Количество' : 'Сумма'}: ${fp9Decimal(amount) ?? '-'} ${baseAmount ? 'BTC' : 'USD'}</span>
+          <span>${baseAmount ? `Количество: ${fp9Decimal(amount) ?? '-'} BTC` : `Сумма: ${formatQuotedFp9(amount, 'USD')}`}</span>
           <span>Исполнение: ${price}</span>
           ${stopPrice !== null && stopPrice > 0n ? `<span>SL: ${formatQuotedFp9(stopPrice, 'USD')}</span>` : ''}
-          <span class="${pnl === null ? '' : pnl.startsWith('-') ? 'negative' : 'positive'}">PnL: ${pnl === null ? '-' : `${pnl} USD`}</span>
+          <span class="${pnl === null ? '' : pnl < 0n ? 'negative' : 'positive'}">PnL: ${pnl === null ? '-' : formatQuotedFp9(pnl, 'USD')}</span>
         </div>
         ${(linkedOrders.get(order.id) || []).map(renderLinkedOrder).join('')}
         ${order.errorCode ? `<div class="closed-order-note">Ошибка: ${escapeHtml(order.errorCode)}</div>` : ''}
