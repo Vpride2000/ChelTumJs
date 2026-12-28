@@ -224,6 +224,7 @@ async function calculateSignal(id) {
 async function approveSignal(id) {
   const calculation = signalCalculations.get(id);
   if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом и Take Profit ${fp9Decimal(parseFp9(calculation.takeProfitPrice))} на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить результат.`)) return;
+  if (!calculation || !confirm(`Отправить рыночный ордер со стоп-лоссом и Take Profit ${fp9Decimal(parseFp9(calculation.takeProfitPrice))} на демо-счёт? Расчётный убыток при срабатывании SL: ${formatCurrency(fp9Decimal(parseFp9(calculation.risk)))}; требуемая маржа: ${formatCurrency(fp9Decimal(parseFp9(calculation.margin)))}. Проскальзывание может изменить результат.`)) return;
   try {
     const result = await api.post(`/signals/${id}/approve`, { accountId: calculation.accountId, marketId: calculation.marketId, balance: calculation.balance });
     signalCalculations.delete(id);
