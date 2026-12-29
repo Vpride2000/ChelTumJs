@@ -11,6 +11,9 @@ let closedOrdersTotal = 0;
 let closedOrdersLoadingGeneration = null;
 let accountKeys = [];
 let selectedAccountKeyId = null;
+let activePositions = [];
+let activeOrders = [];
+let activeMarkets = [];
 const signalCalculations = new Map();
 
 function setReadCooldown(retryAfter) {
@@ -128,6 +131,12 @@ function escapeHtml(value) {
   })[char]);
 }
 
+function formatSubmittedAt(value) {
+  if (value === null || value === undefined || value === '') return '-';
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? '-' : date.toLocaleString('ru-RU');
+}
+
 // Format percentage
 function formatPercent(value, decimals = 2) {
   if (!value && value !== 0) return '-';
@@ -166,6 +175,7 @@ function renderSignals() {
       </summary>
       <div class="signal-request-content">
       <p>Источник: ${escapeHtml(item.symbol)}, таймфрейм: ${escapeHtml(item.timeframe)}</p>
+      <p>Заявка подана: ${escapeHtml(formatSubmittedAt(item.createdAt))}</p>
       <p>Время сигнала: ${escapeHtml(new Date(item.signalTime).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК;
       срок до: ${escapeHtml(new Date(item.expiresAt).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }))} МСК</p>
       <p>Вход: рыночный; ТВХ (ориентир): ${escapeHtml(item.entry)}; SL: ${escapeHtml(item.stop)}</p>
@@ -408,12 +418,11 @@ async function refreshData({ automatic = false } = {}) {
     if (generation !== workGeneration) return;
     updateOrders(orders);
 
-    if (positions.length || orders.length) {
-      const markets = await api.get('/markets');
-      if (generation !== workGeneration) return;
-      updatePositions(positions, markets);
-      updateOrders(orders, markets);
-    }
+    const markets = await api.get('/markets');
+    if (generation !== workGeneration) return;
+    updateAccountIndexPrice(markets);
+    updatePositions(positions, markets);
+    updateOrders(orders, markets);
 
     document.getElementById('connectionStatus').classList.remove('error');
     document.getElementById('statusText').textContent = 'Connected ✓';
@@ -465,12 +474,17 @@ async function setWorkEnabled(button) {
   } else {
     workEnabled = false;
     button.textContent = 'СТАРТ';
-    for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
-      document.getElementById(id).textContent = '-';
+    for (const id of ['balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount']) {
+      const element = document.getElementById(id);
+      if (element) element.textContent = '-';
     }
     document.getElementById('pnl').className = 'value';
     closedOrdersOffset = 0;
     closedOrdersTotal = 0;
+    activePositions = [];
+    activeOrders = [];
+    activeMarkets = [];
+    document.getElementById('positionsList').innerHTML = '<p class="empty-state">Нет открытых позиций</p>';
     document.getElementById('closedOrdersList').innerHTML = '<p class="empty-state">Включите работу для загрузки истории.</p>';
     document.getElementById('closedOrdersCount').textContent = '';
     document.getElementById('closedOrdersPrev').disabled = true;
@@ -494,6 +508,22 @@ async function setWorkEnabled(button) {
 }
 
 // Update summary section
+function updateAccountIndexPrice(markets) {
+  const element = document.getElementById('indexPrice');
+  if (!element) return;
+  if (!Array.isArray(markets)) {
+    element.textContent = '-';
+    return;
+  }
+  const market = markets.find(item =>
+    item?.config?.ticker === TRADE_TICKER ||
+    item?.config?.ticker === 'BTCUSDT') || markets.find(item =>
+    item?.config?.ticker?.toUpperCase().startsWith('BTC'));
+  const price = parseFp9(market?.state?.indexPrice);
+  element.textContent = formatQuotedFp9(price !== null && price > 0n ? price : null,
+    market?.config?.quoteAsset || 'USD');
+}
+
 function updateSummary(data) {
   if (!data) return;
   
@@ -531,19 +561,29 @@ function updateSummary(data) {
 }
 
 // Update positions section
-function updatePositions(positions, markets = []) {
+function updatePositions(positions, markets = activeMarkets, orders = activeOrders) {
+  activePositions = Array.isArray(positions) ? positions : [];
+  activeMarkets = Array.isArray(markets) ? markets : [];
+  if (arguments.length >= 3) activeOrders = Array.isArray(orders) ? orders : [];
   const list = document.getElementById('positionsList');
   
-  if (!positions || positions.length === 0) {
-    list.innerHTML = '<p class="empty-state">Нет открытых позиций</p>';
+  if (!activePositions.length) {
+    const unlinkedOrders = activeOrders.length
+      ? `<div class="position-linked-orders"><h4>Активные ордеры</h4>${activeOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`
+      : '<p class="empty-state">Нет открытых позиций</p>';
+    list.innerHTML = unlinkedOrders;
     return;
   }
   
-  list.innerHTML = positions.map(pos => {
+  const positionIds = new Set(activePositions
+    .map(pos => typeof pos.idx === 'string' ? pos.idx : null)
+    .filter(Boolean));
+  list.innerHTML = activePositions.map(pos => {
     const positionId = typeof pos.idx === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pos.idx)
       ? pos.idx : null;
-    const market = markets.find(item => item.id === pos.market);
+    const positionKey = typeof pos.idx === 'string' ? pos.idx : null;
+    const market = activeMarkets.find(item => item.id === pos.market);
     const ticker = market?.config?.ticker || pos.ticker || pos.market || '-';
     const direction = pos.direction === 'long' || pos.direction === 'short' ? pos.direction : '';
     const size = parseFp9(pos.size);
@@ -597,25 +637,47 @@ function updatePositions(positions, markets = []) {
           ? `<button class="btn btn-danger" onclick="closePosition('${positionId}')">✕ Закрыть</button>`
           : '<button class="btn btn-danger" disabled title="Не указан корректный ID позиции">✕ Закрыть</button>'}
       </div>
+      ${positionKey ? (() => {
+        const linkedOrders = activeOrders.filter(order => order.positionId === positionKey);
+        return linkedOrders.length
+          ? `<div class="position-linked-orders"><h4>Связанные ордеры</h4>${linkedOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`
+          : '';
+      })() : ''}
     </div>
   `;
   }).join('');
+
+  const unlinkedOrders = activeOrders.filter(order =>
+    typeof order.positionId !== 'string' || !positionIds.has(order.positionId));
+  if (unlinkedOrders.length) {
+    list.innerHTML += `<div class="position-linked-orders unlinked-orders"><h4>Другие активные ордеры</h4>${unlinkedOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`;
+  }
 }
 
 // Update orders section
 function updateOrders(orders, markets = []) {
+  activeOrders = Array.isArray(orders) ? orders : [];
+  activeMarkets = Array.isArray(markets) ? markets : activeMarkets;
+  if (activePositions.length) {
+    updatePositions(activePositions, activeMarkets, activeOrders);
+  }
   const list = document.getElementById('ordersList');
+  if (!list) return;
   
-  if (!orders || orders.length === 0) {
+  if (!activeOrders.length) {
     list.innerHTML = '<p class="empty-state">Нет активных ордеров</p>';
     return;
   }
   
-  list.innerHTML = orders.map(order => {
-    const market = markets.find(item => item.id === order.market);
-    const ticker = market?.config?.ticker || order.market || '-';
-    const triggerPrice = parseFp9(order.triggerPrice);
-    return `
+  list.innerHTML = activeOrders.map(order => renderActiveOrder(order, activeMarkets)).join('');
+}
+
+function renderActiveOrder(order, markets = []) {
+  const market = markets.find(item => item.id === order.market);
+  const ticker = market?.config?.ticker || order.market || '-';
+  const triggerPrice = parseFp9(order.triggerPrice);
+  const submittedAt = formatSubmittedAt(order.createdAt ?? order.submittedAt);
+  return `
     <div class="order-item">
       <div class="order-header">
         <div>
@@ -628,6 +690,10 @@ function updateOrders(orders, markets = []) {
       </div>
       <div class="order-details">
         <div class="position-detail">
+          <span class="label">Подано</span>
+          <span class="value">${escapeHtml(submittedAt)}</span>
+        </div>
+        <div class="position-detail">
           <span class="label">Статус</span>
           <span class="value">${escapeHtml(order.status || '-')}</span>
         </div>
@@ -638,7 +704,6 @@ function updateOrders(orders, markets = []) {
       </div>
     </div>
   `;
-  }).join('');
 }
 
 function orderAmount(order) {

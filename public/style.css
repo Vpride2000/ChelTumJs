@@ -474,6 +474,7 @@ body {
 
 .position-item {
     border-left: 4px solid var(--primary-color);
+    flex-wrap: wrap;
 }
 
 .position-item.long {
@@ -546,6 +547,25 @@ body {
 .position-actions {
     display: flex;
     gap: 10px;
+}
+
+.position-linked-orders {
+    width: 100%;
+    display: grid;
+    gap: 10px;
+    margin-top: 15px;
+    padding-top: 15px;
+    border-top: 1px solid var(--border-color);
+}
+
+.position-linked-orders h4 {
+    color: var(--text-secondary);
+    font-size: 12px;
+    text-transform: uppercase;
+}
+
+.position-linked-orders .order-item {
+    background: rgba(15, 15, 30, 0.35);
 }
 
 .order-item {

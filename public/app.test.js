@@ -89,7 +89,8 @@ test('trading forms are hidden but retain their BTC/USD handlers', async () => {
   assert.match(html, /<section class="card" hidden>\s*<h2>Открыть позицию — BTC\/USD<\/h2>\s*<form id="openPositionForm"/);
   const positionsCard = html.match(/<h2>Открытые позиции<\/h2>[\s\S]*?<\/section>/)?.[0];
   assert.ok(positionsCard);
-  assert.match(positionsCard, /id="positionsList"[\s\S]*?<h3 class="orders-heading">Активные ордеры<\/h3>[\s\S]*?id="ordersList"/);
+  assert.match(positionsCard, /id="positionsList"/);
+  assert.doesNotMatch(positionsCard, /id="ordersList"|Активные ордеры/);
   assert.doesNotMatch(html, /<section class="card">\s*<h2>Активные ордеры<\/h2>/);
   assert.match(html, /<section class="card" hidden>\s*<h2>Создать ордер — BTC\/USD<\/h2>\s*<form id="createOrderForm"/);
   assert.match(html, /id="telegramDisabled"/);
@@ -418,10 +419,13 @@ test('orders show only fp9 trigger price and status', async () => {
     id: 'order-id', market: 'market-id', type: 'stop_limit', direction: 'long',
     status: 'active', sizeMode: 'quote', amount: '125500000000',
     triggerPrice: '100000000000000', limitPrice: '101000000000000',
+    createdAt: '2026-01-02T03:04:05Z',
   };
   context.updateOrders([order], [market]);
   assert.match(list.innerHTML, /BTC\/USD/);
   assert.match(list.innerHTML, /stop_limit - long/);
+  assert.match(list.innerHTML, /Подано<\/span>\s*<span class="value">/);
+  assert.doesNotMatch(list.innerHTML, /<span class="value">-<\/span>\s*<\/div>\s*<div class="position-detail">\s*<span class="label">Статус/);
   assert.match(list.innerHTML, /Статус<\/span>\s*<span class="value">active/);
   assert.match(list.innerHTML, /\$100,000\.00/);
   assert.doesNotMatch(list.innerHTML, /125\.5|101,000\.00|Количество|Резерв|Лимитная цена/);
@@ -561,7 +565,7 @@ test('history from an old work session cannot overwrite a restarted session', as
 
 test('stopping clears history and switching keys loads the new account from page one', async () => {
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList',
     'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', textContent: '', classList: { add() {}, remove() {} } }]));
@@ -609,7 +613,7 @@ test('stopping clears history and switching keys loads the new account from page
 
 test('a stopped refresh cannot block history loading for a restarted session', async () => {
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList',
     'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', textContent: '', classList: { add() {}, remove() {} } }]));
@@ -643,7 +647,7 @@ test('a stopped refresh cannot block history loading for a restarted session', a
 
 test('refresh displays positions and orders before requesting account markets', async () => {
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const button = {};
@@ -694,7 +698,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   const requests = [];
   const button = {};
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   let onWorkClick;
@@ -737,7 +741,7 @@ test('automatic refresh uses one 30-second timer and does not overlap', async ()
   assert.deepEqual(requests, ['/api/work/start', '/api/account-summary']);
   release();
   await activation;
-  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders', '/api/orders/history?offset=0']);
+  assert.deepEqual(requests, ['/api/work/start', '/api/account-summary', '/api/positions', '/api/orders', '/api/markets', '/api/orders/history?offset=0']);
   assert.equal(elements.statusText.textContent, 'Connected ✓');
   assert.equal(elements.accountControls.disabled, false);
   assert.equal(button.disabled, false);
@@ -756,7 +760,7 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
   const requests = [];
   const button = {};
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'accountControls', 'workControls', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   const context = {
@@ -780,13 +784,13 @@ test('stopping during a refresh prevents further requests and keeps the stopped 
   const refresh = context.refreshData();
   const workButton = {};
   await context.setWorkEnabled(workButton);
-  for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
+  for (const id of ['balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount']) {
     assert.equal(elements[id].textContent, '-');
   }
   assert.equal(elements.pnl.className, 'value');
   release();
   await refresh;
-  for (const id of ['balance', 'pnl', 'riskRatio', 'positionCount']) {
+  for (const id of ['balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount']) {
     assert.equal(elements[id].textContent, '-');
   }
   assert.deepEqual(requests, ['/api/account-summary', '/api/work/stop']);
@@ -833,7 +837,7 @@ test('read refresh waits for Retry-After after a 429', async () => {
   const requests = [];
   const button = {};
   const elements = Object.fromEntries([
-    'balance', 'pnl', 'riskRatio', 'positionCount', 'positionsList', 'ordersList', 'toast',
+    'balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount', 'positionsList', 'ordersList', 'toast',
     'connectionStatus', 'statusText', 'closedOrdersList', 'closedOrdersCount', 'closedOrdersPrev', 'closedOrdersNext',
   ].map(id => [id, { innerHTML: '', classList: { add() {}, remove() {} } }]));
   class Clock extends Date {
@@ -871,7 +875,7 @@ test('read refresh waits for Retry-After after a 429', async () => {
   assert.equal(requests.length, 1);
   now += 1000;
   await context.refreshData({ automatic: true });
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 6);
   assert.equal(elements.statusText.textContent, 'Connected ✓');
 });
 
