@@ -129,12 +129,15 @@ curl http://localhost:3000/api/account-summary
   "positionCount": 0,
   "totalVolume": "0",
   "stats": {
-    "pnl": "0",
+    "pnl": "0.000000000",
+    "pnlLastThreeDays": "0.000000000",
     "totalTrades": 0,
-    "winRate": "0%"
+    "winRate": "0.00%"
   }
 }
 ```
+
+`stats.pnl` — чистый результат закрытых сделок по статистике UPSACEL; `stats.pnlLastThreeDays` — изменение эквити за последние 72 часа. `marginRatio` — доля использованной маржи относительно эквити, рассчитанная по открытым позициям.
 
 ### Позиции
 ```bash

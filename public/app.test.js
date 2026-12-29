@@ -29,6 +29,29 @@ test('message panel keeps errors and statuses until cleared', async () => {
   assert.equal(log.textContent, '');
 });
 
+test('account summary renders total and three-day PnL and margin usage', async () => {
+  const elements = Object.fromEntries(['balance', 'pnl', 'riskRatio', 'positionCount', 'pnlLastThreeDays']
+    .map(id => [id, { textContent: '', className: '' }]));
+  const context = {
+    document: {
+      addEventListener() {},
+      getElementById(id) { return elements[id]; },
+    },
+  };
+  await loadApp(context, { enabled: false });
+  context.updateSummary({
+    equity: '1000',
+    marginRatio: '0.25',
+    positionCount: 1,
+    stats: { pnl: '-12.5', pnlLastThreeDays: '5' },
+  });
+  assert.equal(elements.pnl.textContent, '-$12.50');
+  assert.match(elements.pnl.className, /negative/);
+  assert.equal(elements.pnlLastThreeDays.textContent, '$5.00');
+  assert.match(elements.pnlLastThreeDays.className, /positive/);
+  assert.equal(elements.riskRatio.textContent, '25.00%');
+});
+
 test('Telegram checkboxes remain in the header with accessible tooltips', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
   const header = html.match(/<header\b[\s\S]*?<\/header>/)?.[0];
@@ -408,7 +431,7 @@ test('positions show fp9 amounts and estimates from the account market snapshot'
   assert.doesNotMatch(list.innerHTML, /NaN|Infinity|undefined/);
 });
 
-test('orders show only fp9 trigger price and status', async () => {
+test('active orders show only type, direction and formatted amount', async () => {
   const list = { innerHTML: '' };
   const context = {
     document: { addEventListener() {}, getElementById() { return list; } },
@@ -422,19 +445,14 @@ test('orders show only fp9 trigger price and status', async () => {
     createdAt: '2026-01-02T03:04:05Z',
   };
   context.updateOrders([order], [market]);
-  assert.match(list.innerHTML, /BTC\/USD/);
   assert.match(list.innerHTML, /stop_limit - long/);
-  assert.match(list.innerHTML, /Подано<\/span>\s*<span class="value">/);
-  assert.doesNotMatch(list.innerHTML, /<span class="value">-<\/span>\s*<\/div>\s*<div class="position-detail">\s*<span class="label">Статус/);
-  assert.match(list.innerHTML, /Статус<\/span>\s*<span class="value">active/);
-  assert.match(list.innerHTML, /\$100,000\.00/);
-  assert.doesNotMatch(list.innerHTML, /125\.5|101,000\.00|Количество|Резерв|Лимитная цена/);
-  assert.doesNotMatch(list.innerHTML, /Наполнено/);
+  assert.match(list.innerHTML, /\$125\.50/);
+  assert.doesNotMatch(list.innerHTML, /BTC\/USD|Cancel|Подано|Статус|Цена срабатывания|100,000\.00/);
 
   context.updateOrders([{ ...order, type: 'stop', positionId: 'position-id', amount: '500000000', triggerPrice: '0' }], [market]);
-  assert.match(list.innerHTML, /Статус<\/span>\s*<span class="value">active/);
-  assert.match(list.innerHTML, /Цена срабатывания<\/span>\s*<span class="value">-/);
-  assert.doesNotMatch(list.innerHTML, /Количество|Резерв|Лимитная цена/);
+  assert.match(list.innerHTML, /stop - long/);
+  assert.match(list.innerHTML, /0\.5 BTC/);
+  assert.doesNotMatch(list.innerHTML, /Cancel|Подано|Статус|Цена срабатывания/);
 });
 
 test('closed BTC orders render final statuses, amounts and paginated history', async () => {
@@ -676,6 +694,7 @@ test('refresh displays positions and orders before requesting account markets', 
   assert.deepEqual(requests, ['/api/account-summary', '/api/positions', '/api/orders', '/api/markets', '/api/orders/history?offset=0']);
   assert.match(elements.positionsList.innerHTML, /BTC\/USD/);
   assert.match(elements.positionsList.innerHTML, /\$2\.00/);
+  assert.match(elements.indexPrice.textContent, /\$2\.00/);
   assert.equal(button.disabled, false);
 
   context.fetch = async (url) => {

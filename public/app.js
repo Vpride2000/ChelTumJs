@@ -474,7 +474,7 @@ async function setWorkEnabled(button) {
   } else {
     workEnabled = false;
     button.textContent = 'СТАРТ';
-    for (const id of ['balance', 'pnl', 'riskRatio', 'indexPrice', 'positionCount']) {
+    for (const id of ['balance', 'pnl', 'riskRatio', 'pnlLastThreeDays', 'indexPrice', 'positionCount']) {
       const element = document.getElementById(id);
       if (element) element.textContent = '-';
     }
@@ -531,6 +531,7 @@ function updateSummary(data) {
   const pnl = document.getElementById('pnl');
   const riskRatio = document.getElementById('riskRatio');
   const positionCount = document.getElementById('positionCount');
+  const pnlLastThreeDays = document.getElementById('pnlLastThreeDays');
   
   // API returns 'equity', not 'balance'
   if (data.equity !== undefined) {
@@ -545,6 +546,12 @@ function updateSummary(data) {
   } else if (data.pnl !== undefined) {
     pnl.textContent = formatCurrency(data.pnl);
     pnl.className = `value ${parseFloat(data.pnl) >= 0 ? 'positive' : 'negative'}`;
+  }
+
+  if (pnlLastThreeDays && data.stats?.pnlLastThreeDays !== undefined) {
+    const value = data.stats.pnlLastThreeDays;
+    pnlLastThreeDays.textContent = value === null ? 'Нет данных' : formatCurrency(value);
+    pnlLastThreeDays.className = `value ${value === null ? '' : parseFloat(value) >= 0 ? 'positive' : 'negative'}`;
   }
   
   if (data.marginRatio !== undefined) {
@@ -674,34 +681,14 @@ function updateOrders(orders, markets = []) {
 
 function renderActiveOrder(order, markets = []) {
   const market = markets.find(item => item.id === order.market);
-  const ticker = market?.config?.ticker || order.market || '-';
-  const triggerPrice = parseFp9(order.triggerPrice);
-  const submittedAt = formatSubmittedAt(order.createdAt ?? order.submittedAt);
+  const { baseAmount, amount } = orderAmount(order);
+  const formattedAmount = amount === null ? '—' : baseAmount
+    ? `${fp9Decimal(amount)} BTC`
+    : formatQuotedFp9(amount, market?.config?.quoteAsset || 'USD');
   return `
-    <div class="order-item">
-      <div class="order-header">
-        <div>
-          <strong>${escapeHtml(ticker)}</strong>
-          <span style="margin-left: 10px; font-size: 12px; color: var(--text-secondary);">
-            ${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}
-          </span>
-        </div>
-        <button class="btn btn-danger" onclick="cancelOrder('${order.id}')">✕ Cancel</button>
-      </div>
-      <div class="order-details">
-        <div class="position-detail">
-          <span class="label">Подано</span>
-          <span class="value">${escapeHtml(submittedAt)}</span>
-        </div>
-        <div class="position-detail">
-          <span class="label">Статус</span>
-          <span class="value">${escapeHtml(order.status || '-')}</span>
-        </div>
-        <div class="position-detail">
-          <span class="label">Цена срабатывания</span>
-          <span class="value">${formatQuotedFp9(triggerPrice > 0n ? triggerPrice : null, market?.config?.quoteAsset)}</span>
-        </div>
-      </div>
+    <div class="order-item order-item-compact">
+      <span>${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}</span>
+      <span class="order-amount">${escapeHtml(formattedAmount)}</span>
     </div>
   `;
 }

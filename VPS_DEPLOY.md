@@ -228,6 +228,8 @@ ssh -o "UserKnownHostsFile=$HOME\.ssh\cheltum_known_hosts" -o StrictHostKeyCheck
 | `VPS_USER` | `deploy` |
 | `VPS_SSH_KEY` | Полное содержимое **приватного** файла `cheltum_actions` |
 | `VPS_KNOWN_HOSTS` | Полное содержимое проверенного файла `cheltum_known_hosts` |
+| `TELEGRAM_BOT_TOKEN` | Токен существующего CHELTUM-бота |
+| `TELEGRAM_CHAT_ID` | ID личного чата или группы для уведомлений о завершении деплоя |
 
 Не отправляйте приватный ключ или API-ключ в чат и не сохраняйте их в
 репозитории.
