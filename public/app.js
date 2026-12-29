@@ -601,6 +601,12 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
       ? (size * currentPrice / FP9_SCALE - notional) * (direction === 'long' ? 1n : -1n)
       : null;
     const roi = pnl !== null && margin > 0n ? pnl * FP9_SCALE / margin : null;
+    const positionOrders = positionKey
+      ? activeOrders.filter(order => order.positionId === positionKey)
+      : [];
+    const ordersBeforeIndex = positionOrders.filter(order =>
+      direction === 'long' ? order.type === 'take' : order.type === 'stop');
+    const ordersAfterIndex = positionOrders.filter(order => !ordersBeforeIndex.includes(order));
     return `
     <div class="position-item ${direction}">
       <div class="position-info">
@@ -617,10 +623,12 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
             <span class="label">Цена входа</span>
             <span class="value">${formatQuotedFp9(entryPrice, market?.config?.quoteAsset)}</span>
           </div>
+          ${ordersBeforeIndex.map(renderActiveOrder).join('')}
           <div class="position-detail">
             <span class="label">Индексная цена</span>
             <span class="value">${formatQuotedFp9(currentPrice, market?.config?.quoteAsset)}</span>
           </div>
+          ${ordersAfterIndex.map(renderActiveOrder).join('')}
           <div class="position-detail">
             <span class="label" title="Оценка по индексной цене без комиссий и funding">PnL (оценка)</span>
             <span class="value ${pnl === null ? '' : pnl >= 0n ? 'positive' : 'negative'}">${formatQuotedFp9(pnl, market?.config?.quoteAsset, 2)}</span>
@@ -633,10 +641,6 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
             <span class="label">Плечо</span>
             <span class="value">${pos.leverage == null ? '-' : `${fp9Decimal(parseFp9(pos.leverage)) ?? '-'}x`}</span>
           </div>
-          ${positionKey ? activeOrders
-            .filter(order => order.positionId === positionKey)
-            .map(renderActiveOrder)
-            .join('') : ''}
         </div>
       </div>
       <div class="position-actions">

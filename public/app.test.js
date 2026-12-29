@@ -472,6 +472,15 @@ test('active orders render as position details with dollar trigger prices', asyn
   assert.match(list.innerHTML, /<span class="label">stop - long<\/span>\s*<span class="value">\$50,000\.00<\/span>/);
   assert.match(list.innerHTML, /<span class="label">take - long<\/span>\s*<span class="value">\$60,000\.00<\/span>/);
   assert.doesNotMatch(list.innerHTML, /0\.5 BTC|Cancel|Подано|Статус|Цена срабатывания/);
+  assert.ok(list.innerHTML.indexOf('take - long') < list.innerHTML.indexOf('Индексная цена'));
+  assert.ok(list.innerHTML.indexOf('Индексная цена') < list.innerHTML.indexOf('stop - long'));
+
+  context.updatePositions([{ ...position, direction: 'short' }], [market], [
+    { ...order, type: 'stop', positionId: position.idx, triggerPrice: '50000000000000' },
+    { ...order, type: 'take', positionId: position.idx, triggerPrice: '60000000000000' },
+  ]);
+  assert.ok(list.innerHTML.indexOf('stop - long') < list.innerHTML.indexOf('Индексная цена'));
+  assert.ok(list.innerHTML.indexOf('Индексная цена') < list.innerHTML.indexOf('take - long'));
 });
 
 test('closed BTC orders render final statuses, amounts and paginated history', async () => {
