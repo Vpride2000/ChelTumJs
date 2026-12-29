@@ -750,16 +750,43 @@ body {
     box-shadow: var(--shadow);
 }
 
-.message-panel-header {
+.message-panel-summary {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.message-panel-summary::-webkit-details-marker {
+    display: none;
+}
+
+.message-panel-summary::after,
+.history-card > summary::after {
+    content: "+";
+    color: var(--primary-color);
+    font-size: 20px;
+}
+
+.message-panel[open] .message-panel-summary::after,
+.history-card[open] > summary::after {
+    content: "−";
+}
+
+.message-panel-summary h2 {
+    font-size: 15px;
+}
+
+.message-panel[open] .message-panel-summary {
     margin-bottom: 10px;
 }
 
-.message-panel-header h2 {
-    font-size: 15px;
+.message-panel-header {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
 }
 
 .message-clear {
@@ -780,6 +807,26 @@ body {
 .message-list:empty::before {
     content: "Сообщений пока нет";
     color: var(--text-secondary);
+}
+
+.history-card > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    list-style: none;
+}
+
+.history-card > summary::-webkit-details-marker {
+    display: none;
+}
+
+.history-card > summary h2 {
+    margin-bottom: 0;
+}
+
+.history-card[open] > summary h2 {
+    margin-bottom: 20px;
 }
 
 /* Responsive Design */
@@ -820,14 +867,6 @@ body {
     .position-item {
         flex-direction: column;
         align-items: flex-start;
-    }
-
-    .position-actions {
-        width: 100%;
-    }
-
-    .position-actions .btn {
-        flex: 1;
     }
 
     .message-panel {

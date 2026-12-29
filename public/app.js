@@ -640,10 +640,9 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
         </div>
       </div>
       <div class="position-actions">
-        <button class="btn btn-warning" onclick="placeStopLoss('${pos.ticker || ''}')">🛑 Stop Loss</button>
         ${positionId
-          ? `<button class="btn btn-danger" onclick="closePosition('${positionId}')">✕ Закрыть</button>`
-          : '<button class="btn btn-danger" disabled title="Не указан корректный ID позиции">✕ Закрыть</button>'}
+          ? `<button class="btn btn-danger btn-compact" onclick="closePosition('${positionId}')">✕ Закрыть</button>`
+          : '<button class="btn btn-danger btn-compact" disabled title="Не указан корректный ID позиции">✕ Закрыть</button>'}
       </div>
     </div>
   `;
@@ -840,23 +839,6 @@ async function closePosition(positionId) {
   try {
     await api.post(`/positions/close/${encodeURIComponent(positionId)}`);
     showToast('Запрос на закрытие позиции отправлен', 'success');
-    refreshData();
-  } catch (error) {
-    // Error shown in api.request
-  }
-}
-
-// Place stop loss
-async function placeStopLoss(ticker) {
-  const price = prompt(`Введите цену stop-loss для ${ticker}:`);
-  if (!price) return;
-  
-  try {
-    await api.post('/orders/stop-loss', {
-      ticker,
-      price: parseFloat(price)
-    });
-    showToast(`Stop-loss установлен для ${ticker}`, 'success');
     refreshData();
   } catch (error) {
     // Error shown in api.request

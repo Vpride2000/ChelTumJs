@@ -10,8 +10,9 @@ async function loadApp(context, { enabled = true } = {}) {
 
 test('message panel keeps errors and statuses until cleared', async () => {
   const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
-  assert.match(html, /class="message-panel"/);
+  assert.match(html, /<details class="message-panel"[^>]*>\s*<summary class="message-panel-summary">\s*<h2 id="messagePanelTitle">Сообщения<\/h2>/);
   assert.match(html, /onclick="clearMessages\(\)"/);
+  assert.match(html, /id="toast" class="message-list" role="log"/);
   const log = { textContent: '' };
   const context = {
     document: {
@@ -27,6 +28,11 @@ test('message panel keeps errors and statuses until cleared', async () => {
   assert.ok(log.textContent.indexOf('Обновлено') < log.textContent.indexOf('Сбой'));
   context.clearMessages();
   assert.equal(log.textContent, '');
+});
+
+test('closed trades and stops section is collapsible', async () => {
+  const html = await readFile(new URL('./index.html', import.meta.url), 'utf8');
+  assert.match(html, /<details class="card history-card">\s*<summary><h2>Закрытые сделки и стопы — BTC<\/h2><\/summary>[\s\S]*?id="closedOrdersList"[\s\S]*?id="closedOrdersPrev"[\s\S]*?id="closedOrdersNext"[\s\S]*?<\/details>/);
 });
 
 test('account summary renders total and three-day PnL and margin usage', async () => {
@@ -388,6 +394,8 @@ test('position close button uses idx and sends it to the server', async () => {
   const id = '00000000-0000-4000-8000-000000000001';
   context.updatePositions([{ idx: id, ticker: 'BTC/USD' }]);
   assert.ok(list.innerHTML.includes(`closePosition('${id}')`));
+  assert.match(list.innerHTML, /class="btn btn-danger btn-compact"/);
+  assert.doesNotMatch(list.innerHTML, /Stop Loss|placeStopLoss/);
   await context.closePosition(id);
   assert.deepEqual(requests, [{ url: `/api/positions/close/${id}`, method: 'POST' }]);
 

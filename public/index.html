@@ -215,8 +215,8 @@
                 </form>
             </section>
 
-            <section class="card">
-                <h2>Закрытые сделки и стопы — BTC</h2>
+            <details class="card history-card">
+                <summary><h2>Закрытые сделки и стопы — BTC</h2></summary>
                 <p>Связанные стопы показаны вместе со сделкой. Отображаются последние исполненные и отменённые ордера текущей фазы счёта.</p>
                 <div id="closedOrdersList" class="orders-list" aria-live="polite">
                     <p class="empty-state">Включите работу для загрузки истории.</p>
@@ -226,7 +226,7 @@
                     <span id="closedOrdersCount"></span>
                     <button class="btn btn-primary" type="button" id="closedOrdersNext" onclick="changeClosedOrdersPage(1)" disabled>Далее</button>
                 </div>
-            </section>
+            </details>
 
             <!-- Create Order Form -->
             <section class="card" hidden>
@@ -263,13 +263,15 @@
         </main>
     </div>
 
-    <aside class="message-panel" aria-labelledby="messagePanelTitle">
-        <div class="message-panel-header">
+    <details class="message-panel" aria-labelledby="messagePanelTitle">
+        <summary class="message-panel-summary">
             <h2 id="messagePanelTitle">Сообщения</h2>
+        </summary>
+        <div class="message-panel-header">
             <button type="button" class="btn message-clear" onclick="clearMessages()">Очистить</button>
         </div>
         <div id="toast" class="message-list" role="log" aria-live="polite" aria-relevant="additions text"></div>
-    </aside>
+    </details>
 
     <script src="app.js"></script>
 </body>
