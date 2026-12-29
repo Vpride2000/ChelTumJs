@@ -411,12 +411,12 @@ async function refreshData({ automatic = false } = {}) {
     // Load positions
     const positions = await api.get('/positions');
     if (generation !== workGeneration) return;
-    updatePositions(positions);
+    updatePositions(positions, []);
     
     // Load orders
     const orders = await api.get('/orders');
     if (generation !== workGeneration) return;
-    updateOrders(orders);
+    updateOrders(orders, []);
 
     const markets = await api.get('/markets');
     if (generation !== workGeneration) return;
@@ -576,15 +576,12 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
   
   if (!activePositions.length) {
     const unlinkedOrders = activeOrders.length
-      ? `<div class="position-linked-orders"><h4>Активные ордеры</h4>${activeOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`
+      ? `<div class="position-details">${activeOrders.map(renderActiveOrder).join('')}</div>`
       : '<p class="empty-state">Нет открытых позиций</p>';
     list.innerHTML = unlinkedOrders;
     return;
   }
-  
-  const positionIds = new Set(activePositions
-    .map(pos => typeof pos.idx === 'string' ? pos.idx : null)
-    .filter(Boolean));
+
   list.innerHTML = activePositions.map(pos => {
     const positionId = typeof pos.idx === 'string' &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(pos.idx)
@@ -636,6 +633,10 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
             <span class="label">Плечо</span>
             <span class="value">${pos.leverage == null ? '-' : `${fp9Decimal(parseFp9(pos.leverage)) ?? '-'}x`}</span>
           </div>
+          ${positionKey ? activeOrders
+            .filter(order => order.positionId === positionKey)
+            .map(renderActiveOrder)
+            .join('') : ''}
         </div>
       </div>
       <div class="position-actions">
@@ -644,51 +645,32 @@ function updatePositions(positions, markets = activeMarkets, orders = activeOrde
           ? `<button class="btn btn-danger" onclick="closePosition('${positionId}')">✕ Закрыть</button>`
           : '<button class="btn btn-danger" disabled title="Не указан корректный ID позиции">✕ Закрыть</button>'}
       </div>
-      ${positionKey ? (() => {
-        const linkedOrders = activeOrders.filter(order => order.positionId === positionKey);
-        return linkedOrders.length
-          ? `<div class="position-linked-orders"><h4>Связанные ордеры</h4>${linkedOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`
-          : '';
-      })() : ''}
     </div>
   `;
   }).join('');
 
   const unlinkedOrders = activeOrders.filter(order =>
-    typeof order.positionId !== 'string' || !positionIds.has(order.positionId));
+    !activePositions.some(position => typeof position.idx === 'string' && position.idx === order.positionId));
   if (unlinkedOrders.length) {
-    list.innerHTML += `<div class="position-linked-orders unlinked-orders"><h4>Другие активные ордеры</h4>${unlinkedOrders.map(order => renderActiveOrder(order, activeMarkets)).join('')}</div>`;
+    list.innerHTML += `<div class="position-details">${unlinkedOrders.map(renderActiveOrder).join('')}</div>`;
   }
 }
 
 // Update orders section
-function updateOrders(orders, markets = []) {
+function updateOrders(orders, markets = activeMarkets) {
   activeOrders = Array.isArray(orders) ? orders : [];
   activeMarkets = Array.isArray(markets) ? markets : activeMarkets;
-  if (activePositions.length) {
-    updatePositions(activePositions, activeMarkets, activeOrders);
-  }
-  const list = document.getElementById('ordersList');
-  if (!list) return;
-  
-  if (!activeOrders.length) {
-    list.innerHTML = '<p class="empty-state">Нет активных ордеров</p>';
-    return;
-  }
-  
-  list.innerHTML = activeOrders.map(order => renderActiveOrder(order, activeMarkets)).join('');
+  updatePositions(activePositions, activeMarkets, activeOrders);
 }
 
-function renderActiveOrder(order, markets = []) {
-  const market = markets.find(item => item.id === order.market);
-  const { baseAmount, amount } = orderAmount(order);
-  const formattedAmount = amount === null ? '—' : baseAmount
-    ? `${fp9Decimal(amount)} BTC`
-    : formatQuotedFp9(amount, market?.config?.quoteAsset || 'USD');
+function renderActiveOrder(order) {
+  const triggerPrice = [order.triggerPrice, order.stopPrice, order.stopTriggerPrice, order.takeTriggerPrice]
+    .map(parseFp9)
+    .find(price => price !== null && price > 0n) ?? null;
   return `
-    <div class="order-item order-item-compact">
-      <span>${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}</span>
-      <span class="order-amount">${escapeHtml(formattedAmount)}</span>
+    <div class="position-detail">
+      <span class="label">${escapeHtml(order.type || '-')} - ${escapeHtml(order.direction || '-')}</span>
+      <span class="value">${formatQuotedFp9(triggerPrice, 'USD')}</span>
     </div>
   `;
 }

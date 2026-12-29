@@ -431,10 +431,14 @@ test('positions show fp9 amounts and estimates from the account market snapshot'
   assert.doesNotMatch(list.innerHTML, /NaN|Infinity|undefined/);
 });
 
-test('active orders show only type, direction and formatted amount', async () => {
+test('active orders render as position details with dollar trigger prices', async () => {
   const list = { innerHTML: '' };
+  const ordersList = { innerHTML: '' };
   const context = {
-    document: { addEventListener() {}, getElementById() { return list; } },
+    document: {
+      addEventListener() {},
+      getElementById(id) { return id === 'ordersList' ? ordersList : list; },
+    },
   };
   await loadApp(context);
   const market = { id: 'market-id', config: { ticker: 'BTC/USD', quoteAsset: 'USD' } };
@@ -444,15 +448,22 @@ test('active orders show only type, direction and formatted amount', async () =>
     triggerPrice: '100000000000000', limitPrice: '101000000000000',
     createdAt: '2026-01-02T03:04:05Z',
   };
-  context.updateOrders([order], [market]);
-  assert.match(list.innerHTML, /stop_limit - long/);
-  assert.match(list.innerHTML, /\$125\.50/);
-  assert.doesNotMatch(list.innerHTML, /BTC\/USD|Cancel|Подано|Статус|Цена срабатывания|100,000\.00/);
+  const position = {
+    idx: '00000000-0000-4000-8000-000000000001',
+    market: 'market-id', direction: 'long', size: '1000000000',
+    notional: '100000000000000', margin: '10000000000000',
+  };
+  context.updatePositions([position], [market], [order]);
+  assert.match(list.innerHTML, /<div class="position-detail">\s*<span class="label">stop_limit - long<\/span>\s*<span class="value">\$100,000\.00<\/span>/);
+  assert.doesNotMatch(list.innerHTML, /position-linked-orders|Cancel|Подано|Статус|Цена срабатывания/);
 
-  context.updateOrders([{ ...order, type: 'stop', positionId: 'position-id', amount: '500000000', triggerPrice: '0' }], [market]);
-  assert.match(list.innerHTML, /stop - long/);
-  assert.match(list.innerHTML, /0\.5 BTC/);
-  assert.doesNotMatch(list.innerHTML, /Cancel|Подано|Статус|Цена срабатывания/);
+  context.updateOrders([
+    { ...order, type: 'stop', positionId: position.idx, amount: '500000000', triggerPrice: '50000000000000' },
+    { ...order, id: 'take-order-id', type: 'take', positionId: position.idx, triggerPrice: '60000000000000' },
+  ], [market]);
+  assert.match(list.innerHTML, /<span class="label">stop - long<\/span>\s*<span class="value">\$50,000\.00<\/span>/);
+  assert.match(list.innerHTML, /<span class="label">take - long<\/span>\s*<span class="value">\$60,000\.00<\/span>/);
+  assert.doesNotMatch(list.innerHTML, /0\.5 BTC|Cancel|Подано|Статус|Цена срабатывания/);
 });
 
 test('closed BTC orders render final statuses, amounts and paginated history', async () => {
